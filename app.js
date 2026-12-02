@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.190-ingresos-e5';
+  const APP_VERSION = '0.18.192-progreso-configuracion-e2';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -32779,8 +32779,16 @@ Notas importantes:
 
   function renderCloudRefreshProgressPanel() {
     const progress = normalizeCloudRefreshProgress(cloudOperationState.progress || {});
-    const shouldRender = progress.active || ['partial', 'complete', 'failed'].includes(progress.result);
-    if (!shouldRender) return '';
+    const hasStarted = Boolean(progress.active || progress.startedAt || ['finished', 'partial', 'complete', 'failed'].includes(progress.result));
+    if (!hasStarted) {
+      return `
+        <div class="cloud-refresh-progress" role="status" aria-live="polite">
+          <div class="cloud-refresh-progress-head"><strong>Carga de datos desde nube: sin iniciar</strong></div>
+          <p class="compact-note">Todavía no se ha iniciado una lectura de Firestore en esta sesión. La copia local disponible no confirma que los datos estén actualizados desde nube.</p>
+          <p class="compact-note">Cuando comience la lectura se mostrarán los bloques completados, pendientes y con error.</p>
+        </div>
+      `;
+    }
     const percentage = Math.max(0, Math.min(100, Math.round((progress.completed / Math.max(1, progress.total)) * 100)));
     const resultClass = progress.result === 'complete'
       ? 'is-complete'
@@ -32810,7 +32818,8 @@ Notas importantes:
           <div><small>Pendientes</small><strong>${escapeHtml(String(progress.pending.length))}</strong></div>
           <div><small>Con error</small><strong>${escapeHtml(String(progress.failed.length))}</strong></div>
         </div>
-        ${(progress.result === 'partial' || progress.result === 'failed' || progress.failed.length) ? `
+        <p class="compact-note">Inicio: ${escapeHtml(progress.startedAt ? formatDateTime(progress.startedAt) : '—')} · Finalización: ${escapeHtml(progress.finishedAt ? formatDateTime(progress.finishedAt) : (progress.active ? 'En curso' : '—'))}. Resultado de esta sesión.</p>
+        ${(progress.active || progress.result === 'partial' || progress.result === 'failed' || progress.pending.length || progress.failed.length) ? `
           <div class="cloud-refresh-progress-details">
             <p><strong>Bloques pendientes:</strong> ${escapeHtml(pendingDetail)}</p>
             <p><strong>Bloques con error:</strong> ${escapeHtml(failedDetail)}</p>
@@ -39967,9 +39976,7 @@ ${rowsXml}
 
   window.addEventListener('hashchange', renderRoute);
 
-  if (!window.location.hash) {
-    window.history.replaceState(null, '', '#home');
-  }
+  window.history.replaceState(null, '', '#configuracion');
   renderRoute();
   initPreparedAccessScreen();
 
