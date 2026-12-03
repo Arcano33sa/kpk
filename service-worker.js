@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'v0_18_193_fondos_dos_decimales';
+const CACHE_VERSION = 'v0_18_194_tipos_cambio_compartidos';
 const CACHE_NAME = `KSA_PRACTIKA_CACHE_${CACHE_VERSION}`;
 const APP_SHELL = [
   './',

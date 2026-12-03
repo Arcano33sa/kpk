@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.193-fondos-dos-decimales';
+  const APP_VERSION = '0.18.194-tipos-cambio-compartidos';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -1052,6 +1052,7 @@
     { key: 'ventas_cobros', label: 'Ventas y Cobros', status: 'Actualizando Ventas y Cobros…' },
     { key: 'compras_pagos', label: 'Compras y Pagos', status: 'Actualizando Compras y Pagos…' },
     { key: 'financiero', label: 'Financiero', status: 'Actualizando Financiero…' },
+    { key: 'tipos_cambio', label: 'Tipos de cambio', status: 'Actualizando tipos de cambio…' },
     { key: 'ingresos_financieros', label: 'Otros ingresos', status: 'Actualizando Ingresos…' },
     { key: 'gastos_casa', label: 'Gastos y Casa', status: 'Actualizando Gastos y Casa…' },
     { key: 'facturas', label: 'Facturas', status: 'Actualizando Facturas…' },
@@ -1402,6 +1403,7 @@ Notas importantes:
     { key: 'cobros', path: 'workspaces/{workspaceId}/cobros/{cobroId}', label: 'Cobros', source: 'cobros', idPolicy: 'Conservar cobro.id y su vínculo exclusivo ventaId o facturaModuloId.' },
     { key: 'comprasProveedores', path: 'workspaces/{workspaceId}/comprasProveedores/{compraProveedorId}', label: 'Compras proveedores', source: 'comprasProveedores', idPolicy: 'Conservar compra.id y proveedorId.' },
     { key: 'pagosProveedores', path: 'workspaces/{workspaceId}/pagosProveedores/{pagoProveedorId}', label: 'Pagos proveedores', source: 'pagosProveedores', idPolicy: 'Conservar pago.id y compraProveedorId.' },
+    { key: 'tiposCambioFinancieros', path: 'workspaces/{workspaceId}/tiposCambioFinancieros/{tipoCambioId}', label: 'Tipos de cambio', source: 'tiposCambioFinancieros', idPolicy: 'Conservar ID; revisión de edición y retiro lógico; las conversiones aplicadas permanecen congeladas.' },
     { key: 'ingresosFinancieros', path: 'workspaces/{workspaceId}/ingresosFinancieros/{ingresoId}', label: 'Otros ingresos', source: 'ingresosFinancieros', idPolicy: 'Conservar ID, revisión y origen; anular sin borrar.' },
     { key: 'prestamosFinancieros', path: 'workspaces/{workspaceId}/prestamosFinancieros/{prestamoId}', label: 'Préstamos financieros', source: 'prestamosFinancieros', idPolicy: 'Conservar ID del préstamo y su desembolso real; anular sin borrar.' },
     { key: 'gastos', path: 'workspaces/{workspaceId}/gastos/{gastoId}', label: 'Gastos productivos', source: 'gastos', idPolicy: 'Conservar gasto.id, vínculos y anulaciones.' },
@@ -1699,7 +1701,7 @@ Notas importantes:
     const banks = getSortedCatalogRecords('cuentasBancos').filter((bank) => !bank.consolidadoEnId);
     const state = bankConsolidationState;
     const plan = state.plan;
-    const labels = { ventas: 'Ventas / logística', cobros: 'Cobros', comprasProveedores: 'Compras de contado', pagosProveedores: 'Pagos', gastos: 'Gastos', casaGastos: 'Casa', prestamosFinancieros: 'Préstamos y abonos', tiposCambioFinancieros: 'Tipos de cambio locales', pendientes: 'Notas / pendientes', cuentasBancos: 'Registros del catálogo' };
+    const labels = { ventas: 'Ventas / logística', cobros: 'Cobros', comprasProveedores: 'Compras de contado', pagosProveedores: 'Pagos', gastos: 'Gastos', casaGastos: 'Casa', prestamosFinancieros: 'Préstamos y abonos', tiposCambioFinancieros: 'Tipos de cambio', pendientes: 'Notas / pendientes', cuentasBancos: 'Registros del catálogo' };
     const journal = readBankConsolidationJournal();
     const pending = journal && journal.phase !== 'complete';
     return `<article class="panel-card">
@@ -2034,7 +2036,7 @@ Notas importantes:
   };
 
   const ingresosCloudSavingIds = new Set();
-  const financieroState = { expandedLoanIds: new Set(), tab: 'prestamos', ingresoEditingId: '', editingId: '', calendarioLoanId: '', abonoLoanId: '', abonoTipo: '', abonoCuotaId: '', message: '', messageType: 'success' };
+  const financieroState = { expandedLoanIds: new Set(), tab: 'prestamos', ingresoEditingId: '', tipoCambioEditingId: '', editingId: '', calendarioLoanId: '', abonoLoanId: '', abonoTipo: '', abonoCuotaId: '', message: '', messageType: 'success' };
 
   let moraState = {
     clientesOpen: false,
@@ -4149,7 +4151,7 @@ Notas importantes:
     const confirmedIds = new Set((Array.isArray(changes) ? changes : []).map((item) => cleanText(item?.id)).filter(Boolean));
     if (!confirmedIds.size) return 0;
     const before = sessionChangeQueue.length;
-    sessionChangeQueue = sessionChangeQueue.filter((item) => !(item && item.estado === 'pendiente' && confirmedIds.has(cleanText(item.id)) && (!['bdatos', 'ingresos', 'pagos a proveedores', 'gastos', 'casa', 'proveedores / compras'].includes(cleanText(item.module).toLowerCase()) || changes.some((change) => change.id === item.id && change.operationSequence === item.operationSequence))));
+    sessionChangeQueue = sessionChangeQueue.filter((item) => !(item && item.estado === 'pendiente' && confirmedIds.has(cleanText(item.id)) && (!['bdatos', 'ingresos', 'tipos de cambio', 'pagos a proveedores', 'gastos', 'casa', 'proveedores / compras'].includes(cleanText(item.module).toLowerCase()) || changes.some((change) => change.id === item.id && change.operationSequence === item.operationSequence))));
     syncSessionChangeQueueGlobal();
     updateSessionChangeQueueDom();
     return before - sessionChangeQueue.length;
@@ -4299,6 +4301,7 @@ Notas importantes:
     ensureNotasStage3BaselineQueued();
     restoreBdatosCloudPending();
     restoreIngresosCloudPending();
+    restoreTiposCambioCloudPending();
     restoreFondosCloudPending();
     const pending = getPendingSessionChanges();
     if (!pending.length) {
@@ -7416,6 +7419,7 @@ Notas importantes:
         let successfulDataBlocks = 0;
         let bdatosRead = { applied: false };
         let ingresosRead = null;
+        let tiposCambioRead = null;
 
         const blockTasks = [
           {
@@ -7489,6 +7493,16 @@ Notas importantes:
               return { loans: loans.map(normalizePrestamoFinancieroRecord), pagos: pagos.map(normalizePagoProveedorRecord) };
             },
             apply: ({ loans, pagos }) => { snapshot.prestamosFinancieros = loans; snapshot.pagosProveedores = pagos; }
+          },
+          {
+            def: getCloudRefreshBlockDefinition('tipos_cambio'),
+            run: async () => {
+              const records = await readCollectionDocs(db, fs, 'workspaces', workspaceId, 'tiposCambioFinancieros');
+              const error = validateTiposCambioFinancieros(records, snapshot.cuentasBancos)[0];
+              if (error) throw new Error(error);
+              return records;
+            },
+            apply: (records) => { tiposCambioRead = records; snapshot.tiposCambioFinancieros = reconcileTiposCambioCloudRecords(records, appData.tiposCambioFinancieros || []); }
           },
           {
             def: getCloudRefreshBlockDefinition('ingresos_financieros'),
@@ -7683,6 +7697,7 @@ Notas importantes:
           snapshot: normalized,
           bdatosRead,
           ingresosRead,
+          tiposCambioRead,
           notasModulo,
           facturasModulo,
           seguimiento,
@@ -8009,6 +8024,7 @@ Notas importantes:
 
       const data = appData || createInitialData();
       const moduleMap = {
+        tiposdecambio: { collection: 'tiposCambioFinancieros', list: data.tiposCambioFinancieros, normalizer: tipoCambioCloudRecord, fallback: 'tipoCambio' },
         ingresos: { collection: 'ingresosFinancieros', list: data.ingresosFinancieros, normalizer: (record) => ({ ...ingresoCloudRecord(record), ingresoMutationId: ingresoMutationToken(record) }), fallback: 'ingresoFinanciero' },
         financiero: { collection: 'prestamosFinancieros', list: data.prestamosFinancieros, normalizer: normalizePrestamoFinancieroRecord, fallback: 'prestamoFinanciero' },
         ventasoc: { collection: 'ventas', list: data.ventas, normalizer: normalizeVentaRecord, fallback: 'venta' },
@@ -8361,6 +8377,42 @@ Notas importantes:
       } finally { ids.forEach((id) => ingresosCloudSavingIds.delete(id)); }
     }
 
+    async function commitTiposCambioEntry(entry, context) {
+      const { db, fs } = context, payload = tipoCambioCloudRecord(entry.write.payload);
+      if (!payload.tipoCambioMutationId) payload.tipoCambioMutationId = `legacy_${simpleHashText(tipoCambioSignature(payload))}`;
+      const error = validateTiposCambioFinancieros([payload], appData.cuentasBancos)[0];
+      if (error) throw new Error(error);
+      // El contador por banco/fecha asigna versiones únicas aun con altas simultáneas.
+      const records = await readCollectionDocs(db, fs, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'tiposCambioFinancieros');
+      const maxVersion = Math.max(0, ...records.filter((record) => record.bancoId === payload.bancoId && record.fecha === payload.fecha).map((record) => record.version));
+      const versionRef = fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'metadata', `tipoCambio_${sanitizeFirestoreDocId(payload.bancoId)}_${payload.fecha}`);
+      const result = await fs.runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(entry.write.ref);
+        const counter = await transaction.get(versionRef);
+        const remote = snap.exists() ? normalizeFirestoreDoc(snap) : null;
+        if (remote && payload.tipoCambioMutationId && remote.tipoCambioMutationId === payload.tipoCambioMutationId) return tipoCambioCloudRecord(remote);
+        if ((remote?.revisionTipoCambio || 0) !== (payload.revisionTipoCambio || 0) || (!remote && payload.revisionTipoCambio)) {
+          const conflict = new Error('Otro dispositivo modificó este tipo de cambio. Usa Actualizar datos y resuelve el conflicto en Financiero → Monedas.');
+          conflict.tipoCambioRemote = remote;
+          throw conflict;
+        }
+        if (remote && (remote.bancoId !== payload.bancoId || remote.fecha !== payload.fecha || remote.createdAt !== payload.createdAt)) throw new Error('La cuenta, fecha e identidad de la tasa deben conservarse.');
+        const version = remote ? remote.version : Math.max(payload.version, maxVersion + 1, (counter.exists() ? Number(counter.data().version) || 0 : 0) + 1);
+        const next = { ...payload, version, revisionTipoCambio: (remote?.revisionTipoCambio || 0) + 1 };
+        transaction.set(entry.write.ref, next);
+        if (!remote) transaction.set(versionRef, { version, bancoId: payload.bancoId, fecha: payload.fecha });
+        if (entry.write.lastRecord) transaction.set(fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'metadata', FIRESTORE_METADATA_SYSTEM_ID), { lastCloudRecord: { ...entry.write.lastRecord, savedAt: getFirestoreTimestampValue(fs) } }, { merge: true });
+        return next;
+      });
+      const next = { ...appData, tiposCambioFinancieros: appData.tiposCambioFinancieros.map((record) => {
+        if (record.id !== result.id) return record;
+        const unchanged = (record.tipoCambioMutationId || `legacy_${simpleHashText(tipoCambioSignature(record))}`) === result.tipoCambioMutationId;
+        return unchanged ? { ...result, _tipoCambioPending: false } : { ...record, version: result.version, revisionTipoCambio: result.revisionTipoCambio, _tipoCambioPending: true };
+      }) };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      appData = next;
+    }
+
     async function commitFondosCompartidosEntries(entries, context) {
       const { db, fs } = context;
       if (!canCurrentRole('registerOperations')) throw new Error('No tienes permiso para registrar operaciones.');
@@ -8523,6 +8575,21 @@ Notas importantes:
           };
         }
       }
+      const rateEntries = writeEntries.filter((entry) => entry.write.ref.parent.id === 'tiposCambioFinancieros');
+      for (const entry of rateEntries) {
+        try {
+          await commitTiposCambioEntry(entry, context);
+          confirmedChanges.push(...entry.changes);
+        } catch (error) {
+          if (error.tipoCambioRemote) {
+            const next = { ...appData, tiposCambioFinancieros: appData.tiposCambioFinancieros.map((record) => record.id === entry.write.payload.id ? { ...record, _tipoCambioConflict: tipoCambioCloudRecord(error.tipoCambioRemote) } : record) };
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); appData = next; } catch (_) { /* Mantener el pendiente para reintento. */ }
+          }
+          failedChanges.push(...entry.changes);
+          errors.push(buildSessionCloudDiagnostic('Tipos de cambio', error));
+        }
+      }
+      writeEntries = writeEntries.filter((entry) => !rateEntries.includes(entry));
       const incomeEntries = writeEntries.filter((entry) => entry.write.ref.parent.id === 'ingresosFinancieros');
       // Un conflicto en un ingreso no bloquea los demás registros pendientes.
       for (const entry of incomeEntries) {
@@ -10891,13 +10958,15 @@ Notas importantes:
       const localExports = Array.isArray(appData?.exportacionesExcel) ? appData.exportacionesExcel : [];
       const cloudSnapshot = normalizeData(result.snapshot);
       cloudSnapshot.ingresosFinancieros = Array.isArray(result.ingresosRead) ? reconcileIngresosCloudRecords(result.ingresosRead, appData.ingresosFinancieros || []) : (appData.ingresosFinancieros || []).map(normalizeIngresoFinanciero);
-      // Las tasas siguen siendo locales; una lectura de nube no debe reemplazarlas.
+      // Las operaciones con fondos pendientes conservan su copia local.
       ['pagosProveedores', 'comprasProveedores', 'gastos', 'casaGastos'].forEach((collection) => {
         const pending = (appData[collection] || []).filter((record) => record._fondosPending && !record._fondosLocalOnly);
         const ids = new Set(pending.map((record) => record.id));
         cloudSnapshot[collection] = [...pending, ...(cloudSnapshot[collection] || []).filter((record) => !ids.has(record.id))];
       });
-      cloudSnapshot.tiposCambioFinancieros = (appData.tiposCambioFinancieros || []).map(normalizeTipoCambioFinanciero);
+      cloudSnapshot.tiposCambioFinancieros = Array.isArray(result.tiposCambioRead)
+        ? reconcileTiposCambioCloudRecords(result.tiposCambioRead, appData.tiposCambioFinancieros || [])
+        : (appData.tiposCambioFinancieros || []).map(normalizeTipoCambioFinanciero);
       reconcileBdatosCloudReadAtApply(cloudSnapshot, result);
       const reconciledClosuresExcel = reconcileClosureExcelReferences(
         [...localClosures, ...(cloudSnapshot.cierresMensuales || [])],
@@ -20013,7 +20082,7 @@ Notas importantes:
     let required = amount;
     if (selected.moneda === 'USD') {
       const saved = isFondosCompartidos(original) && original.seleccion === seleccion && original.conversion?.fechaOperacion === fecha ? original.conversion : null;
-      const rate = saved ? null : (data.tiposCambioFinancieros || []).filter((item) => item.bancoId === bankId && item.fecha <= fecha).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.version - a.version)[0];
+      const rate = saved ? null : (data.tiposCambioFinancieros || []).filter((item) => item.activo !== false && item.bancoId === bankId && item.fecha <= fecha).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.version - a.version)[0];
       if (!saved && !rate) return { ...base, error: 'Registra el tipo de cambio de compra de esta cuenta para la fecha de la operación.' };
       const conversion = saved ? { ...saved } : { monedaOrigen: 'USD', monedaDestino: 'NIO', tipo: 'compra', tasa: rate.compra, tipoCambioId: rate.id, bancoId: rate.bancoId, bancoNombre: rate.bancoNombre, fechaTipoCambio: rate.fecha, version: rate.version, fechaOperacion: fecha };
       required = roundMoney(amount / conversion.tasa);
@@ -20128,7 +20197,7 @@ Notas importantes:
   }
 
   function getTipoCambioParaPago(loan, fecha, preferredId = '') {
-    return (appData.tiposCambioFinancieros || []).filter((rate) => rate.bancoId === loan.cuentaBancoId && rate.fecha <= fecha && (!preferredId || rate.id === preferredId)).sort((a,b) => b.fecha.localeCompare(a.fecha) || b.version-a.version)[0] || null;
+    return (appData.tiposCambioFinancieros || []).filter((rate) => rate.activo !== false && rate.bancoId === loan.cuentaBancoId && rate.fecha <= fecha && (!preferredId || rate.id === preferredId)).sort((a,b) => b.fecha.localeCompare(a.fecha) || b.version-a.version)[0] || null;
   }
 
   function buildFinanciamientoPago(origen, prestamoId, monto, fecha, rateId = '', existing = null) {
@@ -21003,6 +21072,72 @@ Notas importantes:
     return { ...record, id: cleanText(record.id), bancoId: cleanText(record.bancoId), bancoNombre: cleanText(record.bancoNombre), fecha: cleanText(record.fecha), compra: Number(record.compra), venta: Number(record.venta), version: Number(record.version), observacion: cleanText(record.observacion), createdAt: cleanText(record.createdAt) };
   }
 
+  function tipoCambioCloudRecord(record) {
+    const normalized = normalizeTipoCambioFinanciero(record), result = {};
+    ['id', 'bancoId', 'bancoNombre', 'fecha', 'compra', 'venta', 'version', 'observacion', 'createdAt', 'updatedAt', 'activo', 'revisionTipoCambio', 'tipoCambioMutationId', 'eliminadoAt'].forEach((key) => {
+      if (normalized[key] !== undefined) result[key] = normalized[key];
+    });
+    return result;
+  }
+
+  function tipoCambioSignature(record) {
+    const result = tipoCambioCloudRecord(record);
+    ['revisionTipoCambio', 'tipoCambioMutationId', 'updatedAt'].forEach((key) => delete result[key]);
+    result.activo = result.activo !== false;
+    return bancoSignature(result);
+  }
+
+  function isTipoCambioCloudPending(record) {
+    return record._tipoCambioPending === true || !record.revisionTipoCambio;
+  }
+
+  function restoreTiposCambioCloudPending() {
+    (appData.tiposCambioFinancieros || []).filter(isTipoCambioCloudPending)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.version - b.version)
+      .forEach((record) => {
+      if (!getPendingSessionChanges().some((change) => change.module === 'Tipos de cambio' && change.recordId === record.id)) {
+        registerSessionChange({ module: 'Tipos de cambio', operation: record.activo === false ? 'eliminar' : record.revisionTipoCambio ? 'editar' : 'crear', recordId: record.id });
+      }
+    });
+  }
+
+  function reconcileTiposCambioCloudRecords(remoteRecords, localRecords) {
+    const result = remoteRecords.map((record) => ({ ...normalizeTipoCambioFinanciero(record), _tipoCambioPending: false }));
+    for (const local of localRecords) {
+      const index = result.findIndex((record) => record.id === local.id), remote = result[index];
+      if (remote && remote.tipoCambioMutationId && remote.tipoCambioMutationId === (local.tipoCambioMutationId || `legacy_${simpleHashText(tipoCambioSignature(local))}`)) continue;
+      if (!remote || isTipoCambioCloudPending(local)) {
+        const copy = { ...local };
+        if (remote && (remote.revisionTipoCambio || 0) !== (local.revisionTipoCambio || 0)) copy._tipoCambioConflict = tipoCambioCloudRecord(remote);
+        if (index < 0) result.push(copy); else result[index] = copy;
+      }
+    }
+    return result;
+  }
+
+  function persistTipoCambioLocal(record, operation) {
+    const next = { ...appData, tiposCambioFinancieros: [...appData.tiposCambioFinancieros.filter((item) => item.id !== record.id), record], metadata: { ...appData.metadata, updatedAt: nowIso() } };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
+    catch (_) { financieroError('No se pudo guardar el tipo de cambio. No se aplicaron cambios.'); return false; }
+    appData = next;
+    registerSessionChange({ module: 'Tipos de cambio', operation, recordId: record.id });
+    withLocalOnlyBackupApplication(() => registerActivity({ module: 'Financiero', action: operation === 'crear' ? 'Creado' : operation === 'eliminar' ? 'Retirado' : 'Editado', entityType: 'Tipo de cambio', entityRef: record.id, detail: `${record.bancoNombre} · ${record.fecha} · Compra ${record.compra} · Venta ${record.venta} · v${record.version}`, source: 'local' }));
+    return true;
+  }
+
+  function deleteTipoCambioFinanciero(id) {
+    if (!requireRolePermission('annulMovements', financieroState)) return;
+    const record = appData.tiposCambioFinancieros.find((item) => item.id === id);
+    if (!record || record.activo === false) return;
+    if (!window.confirm('¿Borrar este tipo de cambio para nuevas operaciones? Los pagos y compras anteriores conservarán el cambio aplicado.')) return;
+    const next = { ...record, activo: false, eliminadoAt: nowIso(), updatedAt: nowIso(), tipoCambioMutationId: generateId('tasaCambio'), _tipoCambioPending: true };
+    if (!persistTipoCambioLocal(next, 'eliminar')) return;
+    financieroState.tipoCambioEditingId = '';
+    financieroState.message = 'Tipo de cambio retirado. Usa Guardar datos para compartir el cambio.';
+    financieroState.messageType = 'success';
+    renderRoute();
+  }
+
   function validateTiposCambioFinancieros(records, banks = null) {
     if (!Array.isArray(records)) return ['Los tipos de cambio deben ser una lista.'];
     const errors = [], ids = new Set(), versions = new Set();
@@ -21016,6 +21151,8 @@ Notas importantes:
       if (!bancoFechaValida(rate.fecha) || rate.fecha > todayInputValue()) errors.push(`${label}: la fecha debe ser real y no futura.`);
       const validRate = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 1000000)) && Math.abs(value * 1000000 - Math.round(value * 1000000)) < 0.00001;
       if (!validRate(rate.compra) || !validRate(rate.venta) || rate.venta < rate.compra) errors.push(`${label}: compra y venta deben ser positivas, con hasta seis decimales; venta no puede ser menor que compra.`);
+      if (rate.activo !== undefined && typeof rate.activo !== 'boolean') errors.push(`${label}: estado inválido.`);
+      if (rate.revisionTipoCambio !== undefined && (!Number.isSafeInteger(rate.revisionTipoCambio) || rate.revisionTipoCambio < 0)) errors.push(`${label}: revisión inválida.`);
       const key = `${rate.bancoId}:${rate.fecha}:${rate.version}`;
       if (!Number.isSafeInteger(rate.version) || rate.version < 1 || versions.has(key)) errors.push(`${label}: versión inválida o duplicada para ese banco y fecha.`);
       versions.add(key);
@@ -21030,7 +21167,7 @@ Notas importantes:
     for (const rate of incoming) {
       const previous = result.find((record) => record.id === rate.id);
       if (previous) {
-        if (bancoSignature(previous) !== bancoSignature(rate)) throw new Error('Un tipo de cambio histórico no puede sobrescribirse desde un JSON. Registra una nueva versión.');
+        if (tipoCambioSignature(previous) !== tipoCambioSignature(rate)) throw new Error('El respaldo contiene otra edición de un tipo de cambio existente. Actualiza los datos antes de importar; no se sobrescribió la tasa.');
       } else result.push({ ...rate });
     }
     const errors = validateTiposCambioFinancieros(result, banks);
@@ -21254,37 +21391,38 @@ Notas importantes:
 
   function renderTiposCambioFinancieros() {
     const rates = (appData.tiposCambioFinancieros || []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha) || b.createdAt.localeCompare(a.createdAt) || b.version - a.version);
-    const banks = getCatalogRecords('cuentasBancos').filter((bank) => bank.activo);
+    const editing = rates.find((rate) => rate.id === financieroState.tipoCambioEditingId && rate.activo !== false);
+    const banks = getCatalogRecords('cuentasBancos').filter((bank) => bank.activo || bank.id === editing?.bancoId);
     const formatRate = (value) => escapeHtml(new Intl.NumberFormat('en-US', { maximumFractionDigits: 6, minimumFractionDigits: 2 }).format(value));
     return `<section class="financiero-shell"><section class="hero"><div><span class="eyebrow">Financiamiento de la operación</span><h1>Monedas y tipo de cambio</h1><p class="lead">Córdobas por cada dólar estadounidense · C$ por US$1</p></div></section>
       ${renderFinancieroTabs()}
       <p class="notice">Compra: entregas USD y recibes C$. Venta: entregas C$ y recibes USD. Se registran desde la perspectiva del banco.</p>
-      <p class="compact-note">Las tasas se guardan en este dispositivo y en el respaldo JSON. Cada compra o pago conserva el cambio aplicado. El historial de tasas todavía no se comparte entre dispositivos.</p>
+      <p class="compact-note">Usa Guardar datos para compartir las tasas y Actualizar datos para recibirlas en otros dispositivos. Editar o borrar una tasa no cambia el tipo de cambio aplicado en compras y pagos anteriores.</p>
       <p class="form-message ${financieroState.messageType === 'error' ? 'is-error' : 'is-success'}" role="status" data-financiero-message ${financieroState.message ? '' : 'hidden'}>${escapeHtml(financieroState.message)}</p>
-      ${canCurrentRole('registerOperations') ? `<article class="panel-card"><h2>Registrar tipo de cambio</h2><form data-tipo-cambio-form><div class="financial-form-grid">
-        <label class="form-field"><span>Banco / cuenta bancaria</span><select name="bancoId" required><option value="">Seleccionar banco</option>${banks.map((bank) => `<option value="${escapeHtml(bank.id)}">${escapeHtml(bank.nombre)}</option>`).join('')}</select></label>
-        <label class="form-field"><span>Fecha de vigencia</span><input type="date" name="fecha" value="${todayInputValue()}" max="${todayInputValue()}" required></label>
-        <label class="form-field"><span>Compra · C$ por US$1</span><input type="number" name="compra" min="0.000001" step="0.000001" required></label>
-        <label class="form-field"><span>Venta · C$ por US$1</span><input type="number" name="venta" min="0.000001" step="0.000001" required></label>
-        <label class="form-field financial-form-wide"><span>Referencia / observación</span><input name="observacion" maxlength="2000"></label>
-        </div><p class="compact-note">Para corregir un registro, agrega otra versión con el mismo banco y fecha. Los anteriores se conservan.</p><button type="submit" class="card-action">Registrar tipo de cambio</button></form></article>` : renderRolePermissionNotice('registerOperations')}
-      <article class="panel-card"><h2>Historial de tipos de cambio</h2>${rates.length ? `<div class="bank-pdf-table"><table><thead><tr><th>Fecha</th><th>Banco</th><th>Compra C$/USD</th><th>Venta C$/USD</th><th>Versión</th><th>Estado</th><th>Registrado</th><th>Referencia / observación</th></tr></thead><tbody>${rates.map((rate) => `<tr><td>${escapeHtml(formatDate(rate.fecha))}</td><td>${escapeHtml(getBankAccountDisplayName(rate.bancoId, rate.bancoNombre))}</td><td>${formatRate(rate.compra)}</td><td>${formatRate(rate.venta)}</td><td>${rate.version}</td><td>${rates.some((next) => next.bancoId === rate.bancoId && next.fecha === rate.fecha && next.version > rate.version) ? 'Anterior' : 'Última versión de la fecha'}</td><td>${escapeHtml(formatDateTime(rate.createdAt))}</td><td>${escapeHtml(rate.observacion)}</td></tr>`).join('')}</tbody></table></div>` : '<p>Sin tipos de cambio registrados.</p>'}</article></section>`;
+      ${canCurrentRole('registerOperations') ? `<article class="panel-card"><h2>${editing ? 'Editar tipo de cambio' : 'Registrar tipo de cambio'}</h2><form data-tipo-cambio-form><div class="financial-form-grid">
+        <label class="form-field"><span>Banco / cuenta bancaria</span><select name="bancoId" required ${editing ? 'disabled' : ''}><option value="">Seleccionar banco</option>${banks.map((bank) => `<option value="${escapeHtml(bank.id)}" ${editing?.bancoId === bank.id ? 'selected' : ''}>${escapeHtml(bank.nombre)}</option>`).join('')}</select></label>
+        <label class="form-field"><span>Fecha de vigencia</span><input type="date" name="fecha" value="${escapeHtml(editing?.fecha || todayInputValue())}" max="${todayInputValue()}" required ${editing ? 'readonly' : ''}></label>
+        <label class="form-field"><span>Compra · C$ por US$1</span><input type="number" name="compra" min="0.000001" step="0.000001" value="${editing ? editing.compra : ''}" required></label>
+        <label class="form-field"><span>Venta · C$ por US$1</span><input type="number" name="venta" min="0.000001" step="0.000001" value="${editing ? editing.venta : ''}" required></label>
+        <label class="form-field financial-form-wide"><span>Referencia / observación</span><input name="observacion" maxlength="2000" value="${escapeHtml(editing?.observacion || '')}"></label>
+        </div><p class="compact-note">Puedes editar los importes y la referencia. Para otra cuenta o fecha, registra una nueva tasa. Las tasas borradas se conservan como retiradas para trazabilidad.</p><button type="submit" class="card-action">${editing ? 'Guardar edición' : 'Registrar tipo de cambio'}</button>${editing ? '<button type="button" class="secondary-action" data-tipo-cambio-cancel>Cancelar</button>' : ''}</form></article>` : renderRolePermissionNotice('registerOperations')}
+      <article class="panel-card"><h2>Historial de tipos de cambio</h2>${rates.length ? `<div class="bank-pdf-table"><table><thead><tr><th>Fecha</th><th>Banco</th><th>Compra C$/USD</th><th>Venta C$/USD</th><th>Versión</th><th>Estado</th><th>Registrado</th><th>Referencia / observación</th></tr></thead><tbody>${rates.map((rate) => `<tr><td>${escapeHtml(formatDate(rate.fecha))}</td><td>${escapeHtml(getBankAccountDisplayName(rate.bancoId, rate.bancoNombre))}</td><td>${formatRate(rate.compra)}</td><td>${formatRate(rate.venta)}</td><td>${rate.version}</td><td>${rate.activo === false ? 'Retirado' : rates.some((next) => next.activo !== false && next.bancoId === rate.bancoId && next.fecha === rate.fecha && next.version > rate.version) ? 'Anterior' : 'Última versión de la fecha'} · ${isTipoCambioCloudPending(rate) ? 'Pendiente de Guardar datos' : 'Compartido'}${rate._tipoCambioConflict ? `<p class="form-message is-error">Otro dispositivo modificó esta tasa. Actualiza los datos para revisar la versión compartida.</p><button type="button" class="secondary-action compact" data-tipo-cambio-remote="${escapeHtml(rate.id)}">Usar versión compartida</button><button type="button" class="secondary-action compact" data-tipo-cambio-local="${escapeHtml(rate.id)}">Conservar mi edición</button>` : ''}${rate.activo !== false ? `<div class="financial-loan-actions">${canCurrentRole('registerOperations') ? `<button type="button" class="secondary-action compact" data-tipo-cambio-edit="${escapeHtml(rate.id)}">Editar</button>` : ''}${canCurrentRole('annulMovements') ? `<button type="button" class="danger-action compact" data-tipo-cambio-delete="${escapeHtml(rate.id)}">Borrar</button>` : ''}</div>` : ''}</td><td>${escapeHtml(formatDateTime(rate.createdAt))}</td><td>${escapeHtml(rate.observacion)}</td></tr>`).join('')}</tbody></table></div>` : '<p>Sin tipos de cambio registrados.</p>'}</article></section>`;
   }
 
   function saveTipoCambioFinanciero(form) {
     if (!requireRolePermission('registerOperations', financieroState)) return;
-    const fields = new FormData(form), bank = getCatalogRecordById('cuentasBancos', cleanText(fields.get('bancoId')));
-    if (!bank?.activo) { financieroError('Selecciona un banco activo.'); return; }
-    const fecha = cleanText(fields.get('fecha')), records = appData.tiposCambioFinancieros || [];
-    const rate = { id: generateId('tipoCambio'), bancoId: bank.id, bancoNombre: bank.nombre, fecha, compra: Number(fields.get('compra')), venta: Number(fields.get('venta')), version: Math.max(0, ...records.filter((item) => item.bancoId === bank.id && item.fecha === fecha).map((item) => item.version)) + 1, observacion: cleanText(fields.get('observacion')), createdAt: nowIso() };
+    const fields = new FormData(form), records = appData.tiposCambioFinancieros || [];
+    const previous = records.find((record) => record.id === financieroState.tipoCambioEditingId);
+    if (financieroState.tipoCambioEditingId && (!previous || previous.activo === false)) { financieroError('El tipo de cambio ya no está disponible para editar.'); return; }
+    const bank = getCatalogRecordById('cuentasBancos', previous?.bancoId || cleanText(fields.get('bancoId')));
+    if (!bank || (!previous && !bank.activo)) { financieroError('Selecciona un banco activo.'); return; }
+    const fecha = previous?.fecha || cleanText(fields.get('fecha'));
+    const rate = { ...previous, id: previous?.id || generateId('tipoCambio'), bancoId: bank.id, bancoNombre: bank.nombre, fecha, compra: Number(fields.get('compra')), venta: Number(fields.get('venta')), version: previous?.version || Math.max(0, ...records.filter((item) => item.bancoId === bank.id && item.fecha === fecha).map((item) => item.version)) + 1, observacion: cleanText(fields.get('observacion')), createdAt: previous?.createdAt || nowIso(), updatedAt: nowIso(), activo: true, tipoCambioMutationId: generateId('tasaCambio'), _tipoCambioPending: true };
     const error = validateTiposCambioFinancieros([rate], appData.cuentasBancos)[0];
     if (error) { financieroError(error); return; }
-    const next = { ...appData, tiposCambioFinancieros: [...records, rate], metadata: { ...appData.metadata, updatedAt: nowIso() } };
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
-    catch (_) { financieroError('No se pudo guardar el tipo de cambio. No se aplicaron cambios.'); return; }
-    appData = next;
-    withLocalOnlyBackupApplication(() => registerActivity({ module: 'Financiero', action: 'Creado', entityType: 'Tipo de cambio', entityRef: rate.id, detail: `${rate.bancoNombre} · ${rate.fecha} · Compra ${rate.compra} · Venta ${rate.venta} · v${rate.version}`, source: 'local-only' }));
-    financieroState.message = 'Tipo de cambio guardado localmente. Se conservaron las versiones anteriores.';
+    if (!persistTipoCambioLocal(rate, previous ? 'editar' : 'crear')) return;
+    financieroState.tipoCambioEditingId = '';
+    financieroState.message = 'Tipo de cambio guardado en este dispositivo. Usa Guardar datos para compartirlo. Las operaciones anteriores conservan su cambio aplicado.';
     financieroState.messageType = 'success';
     renderRoute();
   }
@@ -21556,6 +21694,25 @@ Notas importantes:
       renderRoute();
     }));
     viewRoot.querySelector('[data-tipo-cambio-form]')?.addEventListener('submit', (event) => { event.preventDefault(); saveTipoCambioFinanciero(event.currentTarget); });
+    viewRoot.querySelector('[data-tipo-cambio-cancel]')?.addEventListener('click', () => { financieroState.tipoCambioEditingId = ''; renderRoute(); });
+    viewRoot.querySelectorAll('[data-tipo-cambio-edit]').forEach((button) => button.addEventListener('click', () => {
+      if (!requireRolePermission('registerOperations', financieroState)) return;
+      financieroState.tipoCambioEditingId = button.dataset.tipoCambioEdit; financieroState.message = ''; renderRoute();
+    }));
+    viewRoot.querySelectorAll('[data-tipo-cambio-delete]').forEach((button) => button.addEventListener('click', () => deleteTipoCambioFinanciero(button.dataset.tipoCambioDelete)));
+    ['remote', 'local'].forEach((choice) => viewRoot.querySelectorAll(`[data-tipo-cambio-${choice}]`).forEach((button) => button.addEventListener('click', () => {
+      if (!requireRolePermission('registerOperations', financieroState)) return;
+      const record = appData.tiposCambioFinancieros.find((item) => item.id === button.getAttribute(`data-tipo-cambio-${choice}`));
+      if (!record?._tipoCambioConflict) return;
+      const remote = record._tipoCambioConflict;
+      if (!window.confirm(choice === 'remote' ? `¿Usar la versión compartida: compra ${remote.compra}, venta ${remote.venta}, ${remote.activo === false ? 'retirada' : 'activa'}?` : '¿Conservar tu edición para el próximo Guardar datos?')) return;
+      if (choice === 'local' && record.activo === false && !requireRolePermission('annulMovements', financieroState)) return;
+      const next = choice === 'remote' ? { ...remote, _tipoCambioPending: false } : { ...record, revisionTipoCambio: remote.revisionTipoCambio, version: remote.version, tipoCambioMutationId: generateId('tasaCambio'), _tipoCambioPending: true };
+      delete next._tipoCambioConflict;
+      if (!persistTipoCambioLocal(next, next.activo === false ? 'eliminar' : 'editar')) return;
+      if (choice === 'remote') clearConfirmedSessionChanges(getPendingSessionChanges().filter((change) => change.module === 'Tipos de cambio' && change.recordId === record.id));
+      financieroState.tipoCambioEditingId = ''; financieroState.message = choice === 'remote' ? 'Se conservó la versión compartida.' : 'Tu edición está pendiente de Guardar datos.'; financieroState.messageType = 'success'; renderRoute();
+    })));
     const ingresoForm = viewRoot.querySelector('[data-ingreso-form]');
     ingresoForm?.addEventListener('submit', (event) => { event.preventDefault(); saveIngresoFinanciero(event.currentTarget); });
     ingresoForm?.addEventListener('input', () => {
@@ -39987,6 +40144,7 @@ ${rowsXml}
 
   restoreBdatosCloudPending();
   restoreIngresosCloudPending();
+  restoreTiposCambioCloudPending();
   restoreFondosCloudPending();
   setupPwaUpdateListeners();
 })();
