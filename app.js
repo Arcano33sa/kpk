@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.192-progreso-configuracion-e2';
+  const APP_VERSION = '0.18.193-fondos-dos-decimales';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -20315,7 +20315,7 @@ Notas importantes:
           <option value="mixto" ${funding.origen === 'mixto' ? 'selected' : ''}>Mixto: propios y préstamo</option>` : ''}
         </select></label>
         <label class="form-field" data-funding-loan-field><span>Cuenta u origen en C$ o US$</span><select name="fondosPrestamoId" data-funding-loan><option value="">Seleccionar préstamo o cuenta</option>${buildFinancieroDisponibleCuentaGroups().map((group) => { const value = fondosSeleccion('cuenta', group.cuentaBancoId, group.moneda); return `<option value="${escapeHtml(value)}" ${funding.seleccion === value ? 'selected' : ''}>Préstamos + Ingresos · ${escapeHtml(group.cuentaNombre)} · ${escapeHtml(financieroMoney(group.disponible, group.moneda))}</option>`; }).join('')}${(appData.ingresosFinancieros || []).filter((record) => record.activo || getFondosPartes(funding).some((part) => part.tipo === 'ingreso' && part.id === record.id)).map((record) => { const value = fondosSeleccion('ingreso', record.id, record.moneda); return `<option value="${escapeHtml(value)}" ${funding.seleccion === value ? 'selected' : ''}>Ingreso · ${escapeHtml(record.concepto)} · ${escapeHtml(getBankAccountDisplayName(record.cuentaBancoId, record.cuentaBancoNombre))} · ${escapeHtml(financieroMoney(getFuenteFinancieraFondos('ingreso', record.id, appData, fondosOperacionKey(collection, pagoId)).disponibles, record.moneda))}</option>`; }).join('')}${buildFinancieroCuentaGroups().filter((group) => group.prestamos > 1).map((group) => `<option value="${escapeHtml('pool:' + encodeURIComponent(JSON.stringify([group.cuentaBancoId, group.moneda])))}" ${funding.prestamoId === 'pool:' + encodeURIComponent(JSON.stringify([group.cuentaBancoId, group.moneda])) ? 'selected' : ''}>Cuenta combinada · ${escapeHtml(group.cuentaNombre)} · ${group.prestamos} préstamos · disponible ${escapeHtml(financieroMoney(group.disponible,group.moneda))}</option>`).join('')}${loans.map((loan) => `<option value="${escapeHtml(loan.id)}" ${loan.id === funding.prestamoId ? 'selected' : ''}>${escapeHtml(loan.acreedor)} · ${escapeHtml(loan.referencia)} · disponible ${escapeHtml(financieroMoney(getPrestamoFondos(loan.id, appData.pagosProveedores, pagoId).disponibles, loan.moneda))}${loan.activo ? '' : ' · anulado'}</option>`).join('')}</select></label>
-        <label class="form-field" data-funding-amount-field><span>Parte pagada con fondos de Financiero C$</span><input type="number" min="0.01" step="0.01" name="fondosMontoPrestamo" value="${isFondosCompartidos(funding) ? funding.montoFinanciero : Number.isFinite(funding.montoPrestamo) && funding.montoPrestamo > 0 ? funding.montoPrestamo : ''}"></label>
+        <label class="form-field" data-funding-amount-field><span>Parte pagada con fondos de Financiero C$</span><input type="number" min="0.01" step="0.01" name="fondosMontoPrestamo" value="${isFondosCompartidos(funding) ? funding.montoFinanciero.toFixed(2) : Number.isFinite(funding.montoPrestamo) && funding.montoPrestamo > 0 ? funding.montoPrestamo.toFixed(2) : ''}"></label>
       </div>
       <input type="hidden" name="fondosTipoCambioId" value="">
       <p class="notice" data-funding-conversion aria-live="polite" hidden></p>
@@ -20384,6 +20384,11 @@ Notas importantes:
         const funding = buildFinanciamientoPago(origin.value, loan.id, origin.value === 'prestamo' ? total : amount.value, fecha, rateInput.value, original), fx = funding.conversion;
         notice.textContent = `${getBankAccountDisplayName(fx.bancoId, fx.bancoNombre)} · cambio de compra C$ ${fx.tasa} por US$1 · vigente desde ${formatDate(fx.fechaTipoCambio)} · v${fx.version}. Parte financiada: ${financieroMoney(funding.montoPrestamo, 'NIO')} → consumo ${financieroMoney(fx.montoOrigen, 'USD')} (redondeado a centavos).${origin.value === 'mixto' ? ` Recursos propios: ${financieroMoney(roundMoney(total - funding.montoPrestamo), 'NIO')}.` : ''}${saved ? ' Se conserva el cambio original de esta operación.' : ''}`;
       };
+      amount.addEventListener('blur', () => {
+        if (amount.value === '' || !Number.isFinite(amount.valueAsNumber)) return;
+        amount.value = amount.valueAsNumber.toFixed(2);
+        sync();
+      });
       form.addEventListener('input', sync); form.addEventListener('change', sync); form.addEventListener('ksa-funding-amount-change', sync); sync();
     });
   }
