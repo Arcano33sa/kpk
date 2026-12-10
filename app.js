@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.204-resumen-financiero-plegable';
+  const APP_VERSION = '0.18.205-fondos-utilizados-cuenta';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -21929,6 +21929,20 @@ Notas importantes:
       }).join('')}</tbody></table></div></details>` : ''}</article>`;
   }
 
+  function renderFinancieroFondosUtilizados(loans = appData.prestamosFinancieros) {
+    const groups = buildFinancieroDisponibleCuentaGroups(loans);
+    if (!groups.length) return '<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2><p>Sin préstamos ni ingresos activos para agrupar.</p></article>';
+    return `<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2>
+      <p class="compact-note">Fondos utilizados y disponibles por cuenta y moneda, según los registros de Financiero. Incluye reservas de operaciones aún no descargadas; no representa el saldo bancario real. C$ y US$ se mantienen separados.</p>
+      <p class="financial-loans-mobile-help compact-note">Desliza la tabla horizontalmente para ver todos los importes.</p>
+      <div class="financial-loans-scroll"><table class="financial-bank-table"><caption class="sr-only">Fondos utilizados y disponibles por banco, cuenta y moneda</caption><thead><tr><th scope="col">Banco/Cuenta</th><th scope="col">Moneda</th><th scope="col">Utilizado Préstamos</th><th scope="col">Utilizado Ingresos</th><th scope="col">Total Utilizado</th><th scope="col">Disponible</th></tr></thead><tbody>${groups.map((group) => {
+        const utilizadoPrestamos = sumMoney(group.origenes.filter((source) => source.tipo === 'prestamo'), (source) => source.utilizado);
+        const utilizadoIngresos = sumMoney(group.origenes.filter((source) => source.tipo === 'ingreso'), (source) => source.utilizado);
+        const totalUtilizado = roundMoney(utilizadoPrestamos + utilizadoIngresos);
+        return `<tr><td>${escapeHtml(group.cuentaNombre)}</td><td>${escapeHtml(group.moneda)}</td><td class="financial-bank-amount">${escapeHtml(financieroMoney(utilizadoPrestamos, group.moneda))}</td><td class="financial-bank-amount">${escapeHtml(financieroMoney(utilizadoIngresos, group.moneda))}</td><td class="financial-bank-amount"><strong>${escapeHtml(financieroMoney(totalUtilizado, group.moneda))}</strong></td><td class="financial-bank-amount"><strong>${escapeHtml(financieroMoney(group.disponible, group.moneda))}</strong></td></tr>`;
+      }).join('')}</tbody></table></div></article>`;
+  }
+
   function renderFinanciero() {
     if (financieroState.tab === 'principal') return renderCuentaPrincipalPropios();
     if (financieroState.tab === 'ingresos') return renderIngresosFinancieros();
@@ -21944,6 +21958,7 @@ Notas importantes:
       <section class="hero"><div><span class="eyebrow">Financiamiento de la operación</span><h1>Financiero</h1><p class="lead">Préstamos efectivamente desembolsados, cuentas receptoras y OC relacionadas.</p></div></section>
       ${renderFinancieroTabs()}
       ${renderFinancieroCuentaSummary(loans)}
+      ${renderFinancieroFondosUtilizados(loans)}
       <p class="notice">El disponible descuenta las aplicaciones a compras, gastos y Casa. Las compras de contado consumen fondos una sola vez, mediante su pago automático. Los abonos al banco conservan por separado capital, intereses y cargos.</p>
       <p class="compact-note muted-text">Se muestran todos los préstamos. La fecha del desembolso se conserva independientemente del período seleccionado.</p>
       <p class="form-message ${financieroState.messageType === 'error' ? 'is-error' : 'is-success'}" role="status" data-financiero-message ${financieroState.message ? '' : 'hidden'}>${escapeHtml(financieroState.message)}</p>

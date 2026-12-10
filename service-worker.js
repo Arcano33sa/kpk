@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'v0_18_204_resumen_financiero_plegable';
+const CACHE_VERSION = 'v0_18_205_fondos_utilizados_cuenta';
 const CACHE_NAME = `KSA_PRACTIKA_CACHE_${CACHE_VERSION}`;
 const APP_SHELL = [
   './',
