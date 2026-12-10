@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.205-fondos-utilizados-cuenta';
+  const APP_VERSION = '0.18.206-detalle-fondos-utilizados';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -21929,18 +21929,84 @@ Notas importantes:
       }).join('')}</tbody></table></div></details>` : ''}</article>`;
   }
 
-  function renderFinancieroFondosUtilizados(loans = appData.prestamosFinancieros) {
+  function buildFinancieroFondosUtilizadosRows(loans = appData.prestamosFinancieros) {
     const groups = buildFinancieroDisponibleCuentaGroups(loans);
-    if (!groups.length) return '<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2><p>Sin préstamos ni ingresos activos para agrupar.</p></article>';
+    const operations = getFondosOperaciones();
+    const loaded = new Set(operations.map((operation) => operation.key));
+    const sources = new Map(), buckets = groups.map((group) => ({ ...group, rows: new Map(), incompleto: false }));
+    const labels = { pagosProveedores: 'Pago a proveedor', gastos: 'Gastos', casaGastos: 'Casa', abonosBancarios: 'Abono bancario' };
+    const sourceKey = (tipo, id) => JSON.stringify([tipo, id]);
+    const timestamp = (value) => Number.isFinite(Date.parse(value)) ? Date.parse(value) : 0;
+    // Orden cronológico de usos; la fecha de registro solo desempata dentro del mismo día.
+    const compare = (a, b) => (bancoFechaValida(a.fecha) ? a.fecha : '').localeCompare(bancoFechaValida(b.fecha) ? b.fecha : '')
+      || timestamp(a.createdAt) - timestamp(b.createdAt) || a.key.localeCompare(b.key);
+    const add = (bucket, key, detail, monto) => {
+      if (!bucket.rows.has(key)) bucket.rows.set(key, { ...detail, key, cuentaNombre: bucket.cuentaNombre, moneda: bucket.moneda, monto: 0, disponible: null });
+      const row = bucket.rows.get(key);
+      if (!Number.isFinite(monto) || monto <= 0) { row.monto = null; bucket.incompleto = true; }
+      else if (row.monto !== null) row.monto = roundMoney(row.monto + monto);
+      if (!bancoFechaValida(detail.fecha) || detail.pendiente) bucket.incompleto = true;
+    };
+    for (const bucket of buckets) {
+      for (const source of bucket.origenes) {
+        sources.set(sourceKey(source.tipo, source.id), bucket);
+        const record = getFuenteFinanciera(source.tipo, source.id);
+        if (!bancoFechaValida(source.fecha) || !Number.isFinite(source.neto)
+          || (record?.fondosAplicaciones !== undefined && !Array.isArray(record.fondosAplicaciones))) bucket.incompleto = true;
+        for (const reservation of Array.isArray(record?.fondosAplicaciones) ? record.fondosAplicaciones : []) {
+          const key = fondosReservaKey(reservation);
+          if (loaded.has(key)) continue;
+          add(bucket, key, { fecha: reservation.fechaPago || '', createdAt: '', destino: labels[reservation.coleccion] || 'Destino no disponible',
+            referencia: reservation.registroId || reservation.pagoId || key, pendiente: true }, reservation.monto);
+        }
+      }
+    }
+    for (const operation of operations.filter((item) => item.activo)) {
+      const record = operation.record;
+      for (const part of getFondosPartes(record.financiamiento)) {
+        const key = sourceKey(part.tipo, part.id);
+        let bucket = sources.get(key);
+        if (!bucket) {
+          // No ocultar un uso cuyo origen ya no esté disponible en la copia actual.
+          const source = getFuenteFinanciera(part.tipo, part.id);
+          bucket = { cuentaNombre: source ? getBankAccountDisplayName(source.cuentaBancoId, source.cuentaBancoNombre, 'Sin cuenta') : 'Cuenta no determinable',
+            moneda: ['NIO', 'USD'].includes(source?.moneda) ? source.moneda : '', origenes: [], rows: new Map(), incompleto: true };
+          buckets.push(bucket); sources.set(key, bucket);
+        }
+        const destino = operation.collection === 'pagosProveedores' && record.origen === 'compra_contado' ? 'Compra de contado' : labels[operation.collection];
+        const referencia = [record.proveedorNombre, record.facturaReferencia || record.referencia || record.descripcion || record.tipoGastoNombre || record.id].filter(Boolean).join(' · ');
+        add(bucket, operation.key, { fecha: operation.fecha || '', createdAt: record.createdAt || '', destino, referencia, pendiente: false }, part.monto);
+      }
+    }
+    for (const bucket of buckets) {
+      const rows = Array.from(bucket.rows.values()).sort(compare);
+      const entradas = bucket.origenes.map((source) => ({ fecha: source.fecha, monto: source.neto })).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+      // Comprobar que el detalle coincide con el disponible que ya muestra Financiero.
+      const final = roundMoney(sumMoney(entradas, (item) => item.monto) - sumMoney(rows, (row) => row.monto));
+      if (final !== bucket.disponible || !bucket.cuentaBancoId) bucket.incompleto = true;
+      if (bucket.incompleto) continue;
+      let saldo = 0, index = 0;
+      for (const row of rows) {
+        // Sin hora de operación: las entradas del día preceden a sus usos.
+        while (index < entradas.length && entradas[index].fecha <= row.fecha) saldo = roundMoney(saldo + entradas[index++].monto);
+        saldo = roundMoney(saldo - row.monto);
+        row.disponible = saldo;
+      }
+      if (rows.some((row) => row.disponible < 0)) rows.forEach((row) => { row.disponible = null; });
+    }
+    return buckets.flatMap((bucket) => Array.from(bucket.rows.values())).sort((a, b) => compare(b, a)
+      || a.cuentaNombre.localeCompare(b.cuentaNombre, 'es') || a.moneda.localeCompare(b.moneda));
+  }
+
+  function renderFinancieroFondosUtilizados(loans = appData.prestamosFinancieros) {
+    const rows = buildFinancieroFondosUtilizadosRows(loans);
+    if (!rows.length) return '<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2><p>Sin usos de fondos registrados.</p></article>';
+    const money = (value, moneda) => value === null ? 'No determinable' : moneda ? financieroMoney(value, moneda) : `${value.toFixed(2)} (moneda no disponible)`;
     return `<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2>
-      <p class="compact-note">Fondos utilizados y disponibles por cuenta y moneda, según los registros de Financiero. Incluye reservas de operaciones aún no descargadas; no representa el saldo bancario real. C$ y US$ se mantienen separados.</p>
+      <p class="compact-note">Cada fila muestra el uso de fondos de Financiero por cuenta y moneda; los más recientes aparecen primero. No incluye la parte cubierta con recursos propios.</p>
+      <p class="compact-note">Disponible reconstruido después de cada uso con los registros vigentes; no es un saldo histórico congelado ni el saldo bancario real. Las entradas del día se consideran antes de sus usos. Dentro del mismo día, los usos se ordenan por fecha de registro y, en caso de empate, por identificador. Si los datos están incompletos o no permiten reconstruir el saldo, se indica “No determinable”.</p>
       <p class="financial-loans-mobile-help compact-note">Desliza la tabla horizontalmente para ver todos los importes.</p>
-      <div class="financial-loans-scroll"><table class="financial-bank-table"><caption class="sr-only">Fondos utilizados y disponibles por banco, cuenta y moneda</caption><thead><tr><th scope="col">Banco/Cuenta</th><th scope="col">Moneda</th><th scope="col">Utilizado Préstamos</th><th scope="col">Utilizado Ingresos</th><th scope="col">Total Utilizado</th><th scope="col">Disponible</th></tr></thead><tbody>${groups.map((group) => {
-        const utilizadoPrestamos = sumMoney(group.origenes.filter((source) => source.tipo === 'prestamo'), (source) => source.utilizado);
-        const utilizadoIngresos = sumMoney(group.origenes.filter((source) => source.tipo === 'ingreso'), (source) => source.utilizado);
-        const totalUtilizado = roundMoney(utilizadoPrestamos + utilizadoIngresos);
-        return `<tr><td>${escapeHtml(group.cuentaNombre)}</td><td>${escapeHtml(group.moneda)}</td><td class="financial-bank-amount">${escapeHtml(financieroMoney(utilizadoPrestamos, group.moneda))}</td><td class="financial-bank-amount">${escapeHtml(financieroMoney(utilizadoIngresos, group.moneda))}</td><td class="financial-bank-amount"><strong>${escapeHtml(financieroMoney(totalUtilizado, group.moneda))}</strong></td><td class="financial-bank-amount"><strong>${escapeHtml(financieroMoney(group.disponible, group.moneda))}</strong></td></tr>`;
-      }).join('')}</tbody></table></div></article>`;
+      <div class="financial-loans-scroll"><table class="financial-bank-table"><caption class="sr-only">Detalle de usos de fondos por fecha, banco y destino</caption><thead><tr><th scope="col">Fecha</th><th scope="col">Banco</th><th scope="col">Destino</th><th scope="col">Referencia</th><th scope="col">Monto Utilizado</th><th scope="col">Disponible</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(bancoFechaValida(row.fecha) ? formatDate(row.fecha) : 'Sin fecha')}</td><td>${escapeHtml(row.cuentaNombre)}</td><td>${escapeHtml(row.destino || 'Destino no disponible')}</td><td>${escapeHtml(row.referencia)}${row.pendiente ? '<br><small>Operación aún no descargada; fondos reservados.</small>' : ''}</td><td class="financial-bank-amount">${escapeHtml(money(row.monto, row.moneda))}</td><td class="financial-bank-amount"><strong>${escapeHtml(money(row.disponible, row.moneda))}</strong></td></tr>`).join('')}</tbody></table></div></article>`;
   }
 
   function renderFinanciero() {

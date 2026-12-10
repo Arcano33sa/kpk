@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'v0_18_205_fondos_utilizados_cuenta';
+const CACHE_VERSION = 'v0_18_206_detalle_fondos_utilizados';
 const CACHE_NAME = `KSA_PRACTIKA_CACHE_${CACHE_VERSION}`;
 const APP_SHELL = [
   './',
