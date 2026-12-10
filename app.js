@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.206-detalle-fondos-utilizados';
+  const APP_VERSION = '0.18.207-aviso-salida-pendientes';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -4079,9 +4079,21 @@ Notas importantes:
   let sessionChangeSequence = 0;
   let sessionOperationSequence = 0;
 
+  function handlePendingChangesBeforeUnload(event) {
+    if (getSessionChangePendingCount() === 0) return;
+    // El navegador controla el texto y la presentación de la confirmación.
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
   function syncSessionChangeQueueGlobal() {
     if (typeof window !== 'undefined') {
       window.KSA_SESSION_CHANGE_QUEUE = sessionChangeQueue;
+      if (getSessionChangePendingCount() > 0) {
+        window.addEventListener('beforeunload', handlePendingChangesBeforeUnload);
+      } else {
+        window.removeEventListener('beforeunload', handlePendingChangesBeforeUnload);
+      }
     }
   }
 
