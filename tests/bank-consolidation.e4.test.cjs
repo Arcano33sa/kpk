@@ -21,7 +21,7 @@ const names = [
   'normalizeKeyForCompare', 'normalizeBankType', 'getBankEnabledMethods', 'getBankTypeDisplay',
   'getBankTypeForPaymentMethod', 'findPaymentMethodByValue', 'bankMatchesType', 'parseFinanciamientoPool',
   'bankConsolidationStore', 'readBankConsolidationBackup', 'persistBankConsolidationJournal', 'loadBankConsolidationJournal',
-  'normalizeCatalogRecord', 'validateTiposCambioFinancieros', 'bancoFechaValida', 'simpleHashText'
+  'isRepartoSimple', 'repartoSimpleBankFields', 'normalizeCatalogRecord', 'validateTiposCambioFinancieros', 'bancoFechaValida', 'simpleHashText'
 ];
 const storage = new Map();
 let failKey = '', failed = false, downloads = 0, transactionCalls = 0, writes = 0;

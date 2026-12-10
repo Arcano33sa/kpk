@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'v0_18_194_tipos_cambio_compartidos';
+const CACHE_VERSION = 'v0_18_200_integracion_reparto_simple';
 const CACHE_NAME = `KSA_PRACTIKA_CACHE_${CACHE_VERSION}`;
 const APP_SHELL = [
   './',
