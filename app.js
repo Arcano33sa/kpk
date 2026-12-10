@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.203-abonos-credito-casa';
+  const APP_VERSION = '0.18.204-resumen-financiero-plegable';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -22490,7 +22490,9 @@ Notas importantes:
     if (finance.version !== '3.0') return renderResumenFinanciamientoHistorico(summary);
     const money = (label, value, currency, help = '') => `<article class="metric-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(financieroMoney(value, currency))}</strong>${help ? `<small>${escapeHtml(help)}</small>` : ''}</article>`;
     const global = finance.globalNio;
-    return `<section class="panel-card resumen-finance-panel"><div class="section-title-row"><h2>Financiero · ingresos, fondos y utilidad</h2><button type="button" class="secondary-action compact" data-go="financiero">Ver Financiero</button></div>
+    return `<details class="panel-card resumen-finance-disclosure">
+      <summary><h2>Financiero · ingresos, fondos y utilidad</h2></summary>
+      <div class="resumen-finance-panel"><div class="section-title-row"><button type="button" class="secondary-action compact" data-go="financiero">Ver Financiero</button></div>
       <p class="filter-help">Totales globales por fecha: ${escapeHtml(summary.periodLabel)}. Cliente, proveedor, sucursal, estado, mora y método no filtran este bloque. C$ y US$ se mantienen separados; convertir o utilizar fondos no genera otra utilidad.</p>
       ${finance.otrosIngresos.map((other) => {
         const loan = finance.currencies.find((item) => item.moneda === other.moneda), p = loan.periodo, a = loan.actual;
@@ -22507,7 +22509,7 @@ Notas importantes:
       <section class="resumen-finance-currency"><h3>Resultado global · C$</h3><div class="metric-grid resumen-finance-metrics">${money('Utilidad operativa', global.utilidadOperativa, 'NIO', 'Ventas − compras − gastos del negocio')}${money('Utilidad total C$', global.utilidadTotal, 'NIO', 'Utilidad operativa + otros ingresos netos C$; US$ separado')}${money('Resultado después de costos financieros', global.resultadoDespuesCostos, 'NIO')}${money('Resultado acumulado después de costos', global.resultadoAcumuladoDespuesCostos, 'NIO')}${money('Flujo operativo', global.flujoOperativo, 'NIO')}${money('C$ obtenidos de fondos USD para el negocio', global.entradasConversionUSD, 'NIO', 'Entrada de fondos; no es otra venta o utilidad')}${money('Flujo total antes de Casa', global.flujoTotal, 'NIO', 'Operación + préstamos C$ + otros ingresos netos C$ + conversiones para el negocio')}</div></section>
       ${renderResumenConversionesFondos(finance.conversionesFondos)}
       <details><summary>Casa y flujo de fondos</summary><div class="metric-grid resumen-finance-metrics">${money('Gastos pagados de Casa', global.gastosCasa, 'NIO')}${money('C$ obtenidos de fondos USD para Casa', global.entradasConversionCasaUSD, 'NIO')}${money('Flujo después de Casa', global.flujoDespuesCasa, 'NIO')}</div><p class="compact-note">Casa conserva su clasificación y no reduce la utilidad productiva. Las conversiones no vuelven a sumar utilidad.</p></details>
-    </section>`;
+    </div></details>`;
   }
 
   function buildResumenFinanciamientoHistorico({ filters, range, cobros, pagos, gastos, utilidadMetrics, fechaSaldos = todayInputValue() }) {
@@ -22583,8 +22585,10 @@ Notas importantes:
   function renderResumenFinanciamientoHistorico(summary) {
     const financing = summary.financiamiento, global = financing.globalNio;
     const card = (label, value, currency, help = '') => `<article class="metric-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(financieroMoney(value, currency))}</strong>${help ? `<small>${escapeHtml(help)}</small>` : ''}</article>`;
-    return `<section class="panel-card resumen-finance-panel" aria-labelledby="resumenFinanceTitle">
-      <div class="section-title-row"><div><span class="eyebrow mini">Financiero</span><h2 id="resumenFinanceTitle">Financiamiento y costos financieros</h2></div><button type="button" class="secondary-action compact" data-go="financiero">Ver préstamos y abonos</button></div>
+    return `<details class="panel-card resumen-finance-disclosure">
+      <summary><h2>Financiero · financiamiento y costos financieros</h2></summary>
+      <div class="resumen-finance-panel">
+      <div class="section-title-row"><button type="button" class="secondary-action compact" data-go="financiero">Ver préstamos y abonos</button></div>
       <p class="filter-help">Movimientos por fecha real de desembolso o abono: ${escapeHtml(summary.periodLabel)}. Este bloque usa solo fechas; cliente, proveedor, sucursal, estado, mora y método de pago no lo filtran. No se reparten préstamos ni intereses entre OC.</p>
       ${financing.filtrosOperativosActivos ? '<p class="notice">Tienes filtros operativos activos. Los totales de financiamiento y el flujo global de este bloque siguen mostrando toda la operación para las fechas seleccionadas.</p>' : ''}
       ${financing.currencies.filter((item) => item.moneda === 'NIO' || item.prestamos > 0).map((item) => {
@@ -22628,7 +22632,7 @@ Notas importantes:
       <p class="notice">C$ obtenidos al convertir préstamos USD para proveedores: ${escapeHtml(financieroMoney(global.entradasConversionUSD || 0, 'NIO'))}. Se incluyen una sola vez como fondos en el flujo total; no son ventas ni utilidad.</p>
       ${renderConversionesProveedores(financing.conversionesProveedores)}
       <p class="compact-note">Los intereses y cargos se toman de Financiero. El capital devuelto no reduce la utilidad. Los cargos retenidos no se restan de nuevo del flujo, porque el desembolso ya se muestra neto.</p>
-    </section>`;
+    </div></details>`;
   }
 
   function renderResumenVencimientosBanco(records, currency, label) {

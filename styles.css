@@ -14612,6 +14612,14 @@ body .form-field > :is(input, select, textarea) {
 }
 
 /* Resumen — movimientos y saldos de financiamiento. */
+.resumen-finance-disclosure > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.resumen-finance-disclosure > summary::-webkit-details-marker { display: none; }
+.resumen-finance-disclosure > summary::before { content: '▶'; flex-shrink: 0; font-size: .8rem; }
+.resumen-finance-disclosure[open] > summary::before { content: '▼'; }
+.resumen-finance-disclosure > summary h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.resumen-finance-disclosure > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 4px; }
+.resumen-finance-disclosure[open] > .resumen-finance-panel { margin-top: 14px; }
+
 .resumen-finance-panel,
 .resumen-finance-currency { display: grid; gap: 12px; min-width: 0; }
 .resumen-finance-currency { padding-top: 14px; border-top: 1px solid var(--border); }
