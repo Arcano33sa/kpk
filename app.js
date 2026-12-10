@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.194-tipos-cambio-compartidos';
+  const APP_VERSION = '0.18.197-control-compartido-cuentas';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -1353,9 +1353,31 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Una vez iniciado el control, las versiones anteriores deben actualizarse antes de escribir.
+      function compatibleFondosCommit(collection) {
+        let control = /databases/$(database)/documents/workspaces/$(workspaceId)/metadata/fondosCuentasControl;
+        return !(collection in ['catalogos', 'cobros', 'pagosProveedores', 'gastos', 'casaGastos', 'prestamosFinancieros'])
+          || !exists(control)
+          || (getAfter(control).data.version == 1
+            && getAfter(control).data.revision == get(control).data.revision + 1);
+      }
+
+      function validFondosProtocol() {
+        let control = /databases/$(database)/documents/workspaces/$(workspaceId)/metadata/fondosCuentasControl;
+        return request.path != control
+          || (request.resource.data.keys().hasOnly(['version', 'revision'])
+            && request.resource.data.version == 1
+            && request.resource.data.revision is int
+            && request.resource.data.revision >= 1
+            && ((!exists(control) && request.resource.data.revision == 1)
+              || (exists(control) && get(control).data.version == 1
+                && request.resource.data.revision == get(control).data.revision + 1)));
+      }
+
       match /{collection}/{document=**} {
         allow read: if isInitialAdmin() || isWorkspaceUser(workspaceId);
-        allow create, update: if collection != 'ingresosFinancieros' && (isInitialAdmin() || isWorkspaceUser(workspaceId));
+        allow create, update: if collection != 'ingresosFinancieros' && (isInitialAdmin() || isWorkspaceUser(workspaceId))
+          && compatibleFondosCommit(collection) && validFondosProtocol();
         allow delete: if false;
       }
     }
@@ -1567,6 +1589,7 @@ Notas importantes:
     const errors = [];
     if (!target || !target.activo || target.consolidadoEnId) errors.push('Selecciona un registro definitivo activo y sin consolidar.');
     if (!ids.length || ids.includes(targetId) || sources.some((bank) => !bank || bank.consolidadoEnId)) errors.push('Selecciona registros anteriores distintos del definitivo y sin consolidar.');
+    if ([target, ...sources].some((bank) => bank?.fondosCuenta)) errors.push('Una cuenta tiene un saldo propio inicial. Su consolidación requiere conciliar los saldos antes de trasladar movimientos.');
     if (new Set(banks.map((bank) => bank.id)).size !== banks.length) errors.push('El catálogo contiene IDs duplicados; requiere revisión antes de consolidar.');
     if (errors.length) return { targetId: cleanText(targetId), sourceIds: ids, errors, entries: [], counts: {} };
     const sourceSet = new Set(ids);
@@ -3610,6 +3633,10 @@ Notas importantes:
     });
 
     if (catalog.id === 'cuentasBancos') {
+      // No descartar configuraciones desconocidas o inválidas al importar: se muestran para revisión.
+      if (raw.fondosCuenta !== undefined) normalized.fondosCuenta = clonePlainObject(raw.fondosCuenta, raw.fondosCuenta);
+      if (raw.fondosPropiosControl !== undefined) normalized.fondosPropiosControl = clonePlainObject(raw.fondosPropiosControl, raw.fondosPropiosControl);
+      if (raw.fondosPropiosRevision !== undefined) normalized.fondosPropiosRevision = raw.fondosPropiosRevision;
       // Compatibilidad con consumidores y respaldos que todavía usan tipo único.
       normalized.tipo = normalizeBankType(raw.tipo) || normalized.metodosHabilitados[0] || '';
       if (cleanText(raw.consolidadoEnId)) {
@@ -5303,6 +5330,7 @@ Notas importantes:
     const gastoVinculadoId = cleanText(raw.gastoVinculadoId || raw.gastoId || raw.gastoAutomaticoId || raw.gastoLogisticoId || raw.gastoEnvioId || '');
     const origenId = cleanText(raw.origenId || raw.ventaId || raw.ocId || raw.documentoId || raw.ventaIdOrigen || '');
     return {
+      ...(raw.fondosOrigen !== undefined ? { fondosOrigen: cleanText(raw.fondosOrigen) } : {}),
       monto: Number.isNaN(monto) ? 0 : monto,
       metodoPagoId: cleanText(raw.metodoPagoId || raw.metodoId || raw.metodoPagoCodigo || raw.formaPagoId || ''),
       metodoPagoNombre: cleanText(raw.metodoPagoNombre || raw.metodoPagoTexto || raw.metodoNombre || raw.metodo || raw.metodoPago || raw.formaPago || ''),
@@ -5333,6 +5361,7 @@ Notas importantes:
       gasto: normalizeLogisticaGastoVentaRecord({
         ...nestedGasto,
         monto: nestedGasto.monto ?? raw.gastoMonto ?? raw.montoGasto ?? raw.logisticaGastoMonto,
+        fondosOrigen: nestedGasto.fondosOrigen,
         metodoPagoId: nestedGasto.metodoPagoId ?? raw.gastoMetodoPagoId ?? raw.logisticaGastoMetodoPagoId,
         metodoPagoNombre: nestedGasto.metodoPagoNombre ?? raw.gastoMetodoPagoNombre ?? raw.logisticaGastoMetodoPagoNombre,
         cuentaBancoId: nestedGasto.cuentaBancoId ?? raw.gastoCuentaBancoId ?? raw.gastoBancoCuentaId ?? raw.logisticaGastoBancoCuentaId,
@@ -5716,6 +5745,7 @@ Notas importantes:
       cuentaBancoId: cleanText(raw.cuentaBancoId),
       cuentaBancoNombre: cleanText(raw.cuentaBancoNombre || raw.cuentaBanco || raw.banco || raw.cuenta),
       cuentaBancoTipo: normalizeBankType(raw.cuentaBancoTipo || raw.bancoTipo || raw.tipoBanco || raw.bankType || raw.tipoCuentaBanco),
+      ...fondosMulticuentaCuentaFields(raw.financiamiento),
       observacion: cleanText(raw.observacion),
       origen,
       compraIdOrigen,
@@ -5753,6 +5783,7 @@ Notas importantes:
       cuentaBancoId: cleanText(raw.cuentaBancoId),
       cuentaBancoNombre: cleanText(raw.cuentaBancoNombre || raw.cuentaBanco || raw.banco || raw.cuenta),
       cuentaBancoTipo: normalizeBankType(raw.cuentaBancoTipo || raw.bancoTipo || raw.tipoBanco || raw.bankType || raw.tipoCuentaBanco),
+      ...fondosMulticuentaCuentaFields(raw.financiamiento),
       observacion: cleanText(raw.observacion),
       origen,
       origenId,
@@ -5792,6 +5823,9 @@ Notas importantes:
       cuentaBancoId: cleanText(raw.cuentaBancoId),
       cuentaBancoNombre: cleanText(raw.cuentaBancoNombre || raw.cuentaBanco || raw.banco || raw.cuenta),
       cuentaBancoTipo: normalizeBankType(raw.cuentaBancoTipo || raw.bancoTipo || raw.tipoBanco || raw.bankType || raw.tipoCuentaBanco),
+      ...fondosMulticuentaCuentaFields(raw.financiamiento),
+      ...(cleanText(raw.fechaPago) ? { fechaPago: toDateInputValue(raw.fechaPago) } : {}),
+      ...(cleanText(raw.metodoPagoSalidaId) ? { metodoPagoSalidaId: cleanText(raw.metodoPagoSalidaId) } : {}),
       observacion: cleanText(raw.observacion),
       estado: activo ? 'Registrado' : 'Eliminado',
       activo,
@@ -7773,6 +7807,7 @@ Notas importantes:
         const stamp = getFirestoreTimestampValue(fs);
         const payload = snapshotInput && isPlainObject(snapshotInput) && snapshotInput.data ? snapshotInput : buildCloudSnapshotPayload(appData);
         const data = normalizeData(payload.data || appData);
+        if ((data.cuentasBancos || []).some((bank) => bank.fondosCuenta !== undefined)) throw new Error('Usa Guardar datos para publicar cuentas con control de fondos propios en transacción.');
         if (getFondosOperaciones(data).some((item) => item.record.fondosControlado)) throw new Error('Usa Guardar datos para publicar operaciones con fondos compartidos.');
         if (data.ingresosFinancieros.length) throw new Error('Usa Guardar datos para publicar Ingresos con control de revisión.');
         if (data.prestamosFinancieros.length) throw new Error('Usa Guardar datos para publicar Financiero con control atómico de fondos.');
@@ -8208,6 +8243,7 @@ Notas importantes:
 
     async function commitFinanciamientoEntries(entries, context) {
       const { db, fs, stamp } = context;
+      await ensureFondosPropiosProtocol(context);
       if (entries.length > FIRESTORE_IMPORT_BATCH_LIMIT - 20) throw new Error('Demasiados cambios financieros pendientes para una operación atómica. Guarda grupos más pequeños.');
       const pathFor = (collection, id) => fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, collection, sanitizeFirestoreDocId(id, collection));
       const revisions = await fs.runTransaction(db, async (transaction) => {
@@ -8227,6 +8263,11 @@ Notas importantes:
         const loanEntries = new Map(entries.filter((entry) => entry.write.ref.parent.id === 'prestamosFinancieros').map((entry) => [entry.write.payload.id, entry]));
         const paymentEntries = entries.filter((entry) => entry.write.ref.parent.id === 'pagosProveedores');
         const loanIds = new Set(loanEntries.keys());
+        const incomeIds = new Set();
+        for (const entry of loanEntries.values()) for (const record of [remote.get(entry.write.ref.path), entry.write.payload]) for (const payment of record?.abonos || []) for (const part of payment.fondosFuentes || []) {
+          if (part.tipo === 'prestamo') loanIds.add(part.id);
+          else if (part.tipo === 'ingreso') incomeIds.add(part.id);
+        }
         for (const entry of paymentEntries) {
           const previous = remote.get(entry.write.ref.path);
           for (const funding of [previous?.financiamiento, entry.write.payload.financiamiento]) {
@@ -8246,6 +8287,37 @@ Notas importantes:
             applications.set(item.pagoId, { ...item });
           }
           loans.set(id, { ref, previous, desired, applications });
+        }
+        const incomes = new Map();
+        for (const id of incomeIds) {
+          const ref = pathFor('ingresosFinancieros', id), record = await read(ref);
+          if (!record || (record.fondosAplicaciones !== undefined && !Array.isArray(record.fondosAplicaciones))) throw new Error('Un ingreso del abono no está disponible en nube. Guarda primero sus fuentes.');
+          const applications = new Map();
+          for (const item of record.fondosAplicaciones || []) {
+            if (!item.pagoId || applications.has(item.pagoId) || !fondosCuentaMoneyValido(item.monto) || item.monto <= 0) throw new Error('Las reservas de un ingreso del abono requieren revisión.');
+            applications.set(item.pagoId, { ...item });
+          }
+          incomes.set(id, { ref, record, applications });
+        }
+        const abonoData = { ...appData, prestamosFinancieros: Array.from(loans.values()).map((item) => item.desired), ingresosFinancieros: Array.from(incomes.values()).map((item) => item.record) };
+        for (const entry of loanEntries.values()) {
+          const previous = remote.get(entry.write.ref.path);
+          for (const payment of previous?.abonos || []) for (const part of payment.fondosFuentes || []) {
+            const source = part.tipo === 'prestamo' ? loans.get(part.id) : incomes.get(part.id), key = fondosOperacionKey('abonosFinancieros', `${entry.write.payload.id}:${payment.id}`);
+            if (!source) throw new Error('Falta una fuente del abono anterior.');
+            const reserved = source.applications.get(key);
+            if (payment.activo !== false && payment.estado !== 'Anulado' && (!reserved || reserved.monto !== part.monto)) throw new Error('El abono no coincide con la reserva de su fuente. Actualiza los datos.');
+            source.applications.delete(key);
+          }
+          for (const payment of entry.write.payload.abonos || []) {
+            const error = validateFondosAbono(payment, abonoData);
+            if (error) throw new Error(error);
+            if (payment.activo === false || payment.estado === 'Anulado') continue;
+            for (const part of payment.fondosFuentes || []) {
+              const source = part.tipo === 'prestamo' ? loans.get(part.id) : incomes.get(part.id), id = `${entry.write.payload.id}:${payment.id}`, key = fondosOperacionKey('abonosFinancieros', id);
+              source.applications.set(key, { pagoId: key, coleccion: 'abonosFinancieros', registroId: id, monto: part.monto, fechaPago: payment.fechaPago });
+            }
+          }
         }
         for (const entry of paymentEntries) {
           const previous = remote.get(entry.write.ref.path);
@@ -8283,6 +8355,13 @@ Notas importantes:
           if (used && (!loan.desired.activo || loan.desired.estado === 'Anulado' || !['NIO','USD'].includes(loan.desired.moneda) || (loan.previous && loan.previous.moneda !== loan.desired.moneda))) throw new Error('No puedes anular ni cambiar la moneda de un préstamo con fondos aplicados.');
           if (Array.from(loan.applications.values()).some((item) => !item.fechaPago || item.fechaPago < loan.desired.fechaDesembolso)) throw new Error('El desembolso no puede quedar después de los pagos financiados.');
         }
+        for (const income of incomes.values()) {
+          const used = sumMoney(Array.from(income.applications.values()), (part) => part.monto);
+          const error = validateFuenteFinancieraTransition('ingreso', income.record, income.record, used);
+          if (error) throw new Error(error);
+        }
+        const propios = await prepareFondosPropiosCloud(entries.map((entry) => ({ collection: entry.write.ref.parent.id, payload: entry.write.payload, previous: remote.get(entry.write.ref.path) })), transaction, read, context);
+        if (entries.length + loanIds.size + incomeIds.size + propios.updates.length > FIRESTORE_IMPORT_BATCH_LIMIT - 2) throw new Error('Guarda menos operaciones para respetar el límite atómico de fondos.');
         const results = [];
         for (const entry of entries) {
           const previous = remote.get(entry.write.ref.path);
@@ -8299,14 +8378,21 @@ Notas importantes:
           transaction.set(loan.ref, { fondosAplicaciones: applications, revisionFinanciamiento: revision }, { merge: true });
           results.push({ collection: 'prestamosFinancieros', id, revision, fondosAplicaciones: applications });
         }
+        for (const [id, income] of incomes) {
+          const revision = (income.record.revisionFinanciamiento || 0) + 1, applications = Array.from(income.applications.values()), utilizados = sumMoney(applications, (part) => part.monto);
+          transaction.set(income.ref, { fondosAplicaciones: applications, revisionFinanciamiento: revision, fondosUtilizados: utilizados }, { merge: true });
+          results.push({ collection: 'ingresosFinancieros', id, revision, fondosAplicaciones: applications, fondosUtilizados: utilizados });
+        }
         const lastRecord = entries.map((entry) => entry.write.lastRecord).filter(Boolean).pop();
         if (lastRecord) transaction.set(pathFor('metadata', FIRESTORE_METADATA_SYSTEM_ID), { lastCloudRecord: { ...lastRecord, savedAt: getFirestoreTimestampValue(fs) } }, { merge: true });
-        return results;
+        writeFondosPropiosCloud(propios, transaction);
+        return { records: results, bankUpdates: propios.updates };
       });
       // Mirror committed control fields without creating another pending operation.
-      revisions.forEach((result) => {
-        appData[result.collection] = appData[result.collection].map((record) => record.id === result.id ? { ...record, revisionFinanciamiento: result.revision, ...(result.fondosAplicaciones ? { fondosAplicaciones: result.fondosAplicaciones } : {}) } : record);
+      revisions.records.forEach((result) => {
+        appData[result.collection] = appData[result.collection].map((record) => record.id === result.id ? { ...record, revisionFinanciamiento: result.revision, ...(result.fondosAplicaciones ? { fondosAplicaciones: result.fondosAplicaciones } : {}), ...(result.fondosUtilizados !== undefined ? { fondosUtilizados: result.fondosUtilizados } : {}) } : record);
       });
+      mirrorFondosPropiosCloud(revisions.bankUpdates);
       saveData(appData);
     }
 
@@ -8413,9 +8499,91 @@ Notas importantes:
       appData = next;
     }
 
+    async function ensureFondosPropiosProtocol(context) {
+      const { db, fs } = context, ref = fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'metadata', 'fondosCuentasControl');
+      // Activar la barrera antes de consultar movimientos evita altas concurrentes desde versiones anteriores.
+      await fs.runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(ref), current = snapshot.exists() ? snapshot.data() : null;
+        if (current && (current.version !== 1 || !Number.isSafeInteger(current.revision) || current.revision < 1)) throw new Error('La versión del control compartido requiere actualizar la aplicación.');
+        if (!current && (appData.cuentasBancos || []).some((bank) => bank.fondosCuenta !== undefined)) transaction.set(ref, { version: 1, revision: 1 });
+      });
+    }
+
+    async function prepareFondosPropiosCloud(operations, transaction, read, context) {
+      const { db, fs } = context, ids = new Set(), localBanks = appData.cuentasBancos || [];
+      const protocolRef = fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'metadata', 'fondosCuentasControl'), protocol = await read(protocolRef);
+      if (protocol && (protocol.version !== 1 || !Number.isSafeInteger(protocol.revision) || protocol.revision < 1 || protocol.revision >= Number.MAX_SAFE_INTEGER)) throw new Error('El control compartido requiere una versión compatible de la aplicación.');
+      const canonical = (id) => getCanonicalBankId(id, localBanks);
+      for (const operation of operations) for (const record of [operation.previous, operation.payload]) for (const id of getFondosPropiosAccountIds(operation.collection, record)) ids.add(canonical(id));
+      const updates = [], banks = new Map();
+      for (const id of ids) {
+        const ref = fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'catalogos', 'cuentasBancos', 'items', sanitizeFirestoreDocId(id, 'cuenta'));
+        const previous = await read(ref), write = operations.find((operation) => operation.collection === 'cuentasBancos' && operation.payload.id === id);
+        if (!previous && !write) throw new Error('Guarda primero el catálogo y el inicio de las cuentas utilizadas.');
+        const bank = { ...(previous || {}), ...(write?.payload || {}), id };
+        if (previous?.fondosCuenta !== undefined && bankConsolidationSignature(previous.fondosCuenta) !== bankConsolidationSignature(bank.fondosCuenta)) throw new Error('El inicio de una cuenta cambió. Actualiza los datos; no se sobrescribió su saldo inicial.');
+        const local = localBanks.find((item) => item.id === id);
+        if (!write && local?.fondosCuenta !== undefined && bankConsolidationSignature(local.fondosCuenta) !== bankConsolidationSignature(bank.fondosCuenta)) throw new Error('El inicio local de la cuenta todavía no coincide con nube. Guarda el catálogo o actualiza los datos antes del reparto.');
+        const revision = previous?.fondosPropiosRevision ?? 0;
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new Error('La revisión compartida de la cuenta requiere revisión.');
+        banks.set(id, bank);
+        let control;
+        if (bank.fondosCuenta !== undefined) {
+          if (!protocol) throw new Error('Actualiza los datos para habilitar el control compartido antes de utilizar esta cuenta.');
+          const error = validateFondosCuentaInicio(bank.fondosCuenta);
+          if (error) throw new Error(error);
+          const prior = previous?.fondosPropiosControl;
+          let movements;
+          if (prior !== undefined) {
+            if (prior.version !== 1 || prior.revision !== revision || prior.inicioFirma !== bankConsolidationSignature(bank.fondosCuenta) || !Array.isArray(prior.movimientos)) throw new Error('El control compartido de la cuenta no coincide con su inicio o revisión. No se reinició el saldo.');
+            buildFondosPropiosControl(bank, prior.movimientos, revision || 1);
+            movements = [...prior.movimientos];
+          } else {
+            if (typeof fs.getDocsFromServer !== 'function') throw new Error('El SDK no permite verificar los movimientos iniciales con el servidor. Se conserva la copia local.');
+            movements = [];
+            // El documento de cuenta se lee antes de consultar. Todos los escritores de esta versión
+            // lo revisan y actualizan: una entrada/salida concurrente hace reintentar la transacción.
+            for (const collection of ['cobros', 'pagosProveedores', 'gastos', 'casaGastos', 'prestamosFinancieros']) {
+              const snapshot = await fs.getDocsFromServer(fs.collection(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, collection));
+              const relevant = [];
+              snapshot.forEach((document) => {
+                if (getFondosPropiosAccountIds(collection, document.data()).some((value) => canonical(value) === id)) relevant.push(document);
+              });
+              if (relevant.length > 1500) throw new Error('La inicialización de esta cuenta requiere un corte conciliado con menos movimientos. No se cambiaron datos.');
+              for (const document of relevant) {
+                const actual = await read(document.ref), replacement = operations.find((operation) => operation.collection === collection && operation.payload.id === document.id);
+                if (!replacement && actual) movements.push(...getFondosPropiosMovimientos(collection, mapBankReferences(actual, canonical), bank));
+              }
+            }
+          }
+          for (const operation of operations) {
+            const key = `${operation.collection}:${operation.payload.id}`;
+            movements = movements.filter((movement) => operation.collection === 'prestamosFinancieros' ? !movement.key.startsWith(`${key}:abono:`) : movement.key !== key);
+            if (operation.collection !== 'cuentasBancos') movements.push(...getFondosPropiosMovimientos(operation.collection, mapBankReferences(operation.payload, canonical), bank));
+          }
+          control = buildFondosPropiosControl(bank, movements, revision + 1);
+        }
+        updates.push({ id, ref, patch: { fondosPropiosRevision: revision + 1, ...(control ? { fondosPropiosControl: control } : {}) } });
+      }
+      return { updates, banks, protocol: protocol ? { ref: protocolRef, patch: { version: 1, revision: protocol.revision + 1 } } : null };
+    }
+
+    function writeFondosPropiosCloud(prepared, transaction) {
+      for (const update of prepared.updates) transaction.set(update.ref, update.patch, { merge: true });
+      if (prepared.protocol) transaction.set(prepared.protocol.ref, prepared.protocol.patch);
+    }
+
+    function mirrorFondosPropiosCloud(updates) {
+      appData = { ...appData, cuentasBancos: (appData.cuentasBancos || []).map((bank) => {
+        const update = updates.find((item) => item.id === bank.id);
+        return update ? { ...bank, ...update.patch } : bank;
+      }) };
+    }
+
     async function commitFondosCompartidosEntries(entries, context) {
       const { db, fs } = context;
       if (!canCurrentRole('registerOperations')) throw new Error('No tienes permiso para registrar operaciones.');
+      await ensureFondosPropiosProtocol(context);
       if (entries.length > FIRESTORE_IMPORT_BATCH_LIMIT - 20) throw new Error('Guarda grupos más pequeños de operaciones con fondos.');
       const pathFor = (collection, id) => fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, collection, sanitizeFirestoreDocId(id, collection));
       const results = await fs.runTransaction(db, async (transaction) => {
@@ -8453,7 +8621,9 @@ Notas importantes:
           }
           sources.set(key, { tipo: part.tipo, collection, ref, record, applications });
         }
-        const validationData = { ...appData,
+        const propios = await prepareFondosPropiosCloud(operations, transaction, read, context);
+        if (entries.length + sourceKeys.size + propios.updates.length > FIRESTORE_IMPORT_BATCH_LIMIT - 2) throw new Error('Guarda grupos más pequeños para incluir las cuentas y fuentes en una sola transacción.');
+        const validationData = { ...appData, cuentasBancos: (appData.cuentasBancos || []).map((bank) => propios.banks.get(bank.id) || bank),
           prestamosFinancieros: Array.from(sources.values()).filter((item) => item.tipo === 'prestamo').map((item) => item.record),
           ingresosFinancieros: Array.from(sources.values()).filter((item) => item.tipo === 'ingreso').map((item) => item.record)
         };
@@ -8485,6 +8655,7 @@ Notas importantes:
           if (error) throw new Error(error);
           if (Array.from(source.applications.values()).some((item) => item.fechaPago < (source.tipo === 'ingreso' ? source.record.fecha : source.record.fechaDesembolso))) throw new Error('Una operación es anterior a su fuente de fondos.');
         }
+        writeFondosPropiosCloud(propios, transaction);
         const committed = [];
         for (const operation of operations) {
           const revision = operation.recovered ? operation.previous.revisionFinanciamiento : (operation.previous?.revisionFinanciamiento || 0) + 1;
@@ -8498,17 +8669,18 @@ Notas importantes:
         }
         const lastRecord = operations.filter((item) => !item.recovered).map((item) => item.entry.write.lastRecord).filter(Boolean).pop();
         if (lastRecord) transaction.set(pathFor('metadata', FIRESTORE_METADATA_SYSTEM_ID), { lastCloudRecord: { ...lastRecord, savedAt: getFirestoreTimestampValue(fs) } }, { merge: true });
-        return committed;
+        return { committed, bankUpdates: propios.updates };
       });
       const next = { ...appData };
-      for (const result of results) next[result.collection] = (next[result.collection] || []).map((record) => {
+      for (const result of results.committed) next[result.collection] = (next[result.collection] || []).map((record) => {
         if (record.id !== result.id) return record;
         if (result.applications) return { ...record, revisionFinanciamiento: result.revision, fondosAplicaciones: result.applications, ...(result.collection === 'ingresosFinancieros' ? { fondosUtilizados: sumMoney(result.applications, (item) => item.monto) } : {}) };
         const unchanged = fondosOperationSignature({ ...record, fondosControlado: true }) === result.signature;
         return { ...record, fondosControlado: true, revisionFinanciamiento: result.revision, fondosMutationId: result.token, _fondosPending: !unchanged, ...(unchanged ? { _fondosSyncedSignature: result.signature } : {}) };
       });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       appData = next;
+      mirrorFondosPropiosCloud(results.bankUpdates);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
     }
 
     async function processSessionChangeGroup(changes, context = {}) {
@@ -8557,17 +8729,24 @@ Notas importantes:
         || cleanText(a.write.change.fechaHoraLocal).localeCompare(cleanText(b.write.change.fechaHoraLocal)));
       const metadataRef = fs.doc(db, 'workspaces', FIRESTORE_WORKSPACE_ID_PLACEHOLDER, 'metadata', FIRESTORE_METADATA_SYSTEM_ID);
       async function commitEntries(entries) {
-        const batch = fs.writeBatch(db);
-        entries.forEach((entry) => batch.set(entry.write.ref, entry.write.payload, { merge: true }));
+        await ensureFondosPropiosProtocol(context);
         const lastRecord = entries.map((entry) => entry.write.lastRecord).filter(Boolean).pop();
-        if (lastRecord) {
-          // Atómico con sus registros: nunca anunciar un cambio cuya escritura falló.
-          // El orden entre equipos lo establece el commit del servidor, no sus relojes.
-          batch.set(metadataRef, {
-            lastCloudRecord: { ...lastRecord, savedAt: getFirestoreTimestampValue(fs) }
-          }, { merge: true });
-        }
-        await batch.commit();
+        const bankUpdates = await fs.runTransaction(db, async (transaction) => {
+          const snapshots = new Map(), read = async (ref) => {
+            if (!snapshots.has(ref.path)) { const snapshot = await transaction.get(ref); snapshots.set(ref.path, snapshot.exists() ? snapshot.data() : null); }
+            return snapshots.get(ref.path);
+          };
+          const operations = [];
+          for (const entry of entries) operations.push({ collection: entry.write.ref.path.includes('/catalogos/cuentasBancos/items/') ? 'cuentasBancos' : entry.write.ref.parent.id, payload: entry.write.payload, previous: await read(entry.write.ref) });
+          const propios = await prepareFondosPropiosCloud(operations, transaction, read, context);
+          if (entries.length + propios.updates.length > FIRESTORE_IMPORT_BATCH_LIMIT - 2) throw new Error('Guarda menos registros por grupo para mantener el control de cuentas atómico.');
+          entries.forEach((entry) => transaction.set(entry.write.ref, entry.write.payload, { merge: true }));
+          writeFondosPropiosCloud(propios, transaction);
+          if (lastRecord) transaction.set(metadataRef, { lastCloudRecord: { ...lastRecord, savedAt: getFirestoreTimestampValue(fs) } }, { merge: true });
+          return propios.updates;
+        });
+        mirrorFondosPropiosCloud(bankUpdates);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
         if (lastRecord) {
           state.cloudMetadata = {
             ...(state.cloudMetadata || {}),
@@ -10681,9 +10860,17 @@ Notas importantes:
     const methodValue = metodo?.id || gastoLogistico.metodoPagoId || gastoLogistico.metodoPagoNombre;
     const requiredBankType = getBankTypeForPaymentMethod(methodValue);
     const banco = requiredBankType ? getValidBankForPaymentMethod(methodValue, gastoLogistico.cuentaBancoId, existingGasto || gastoLogistico) : null;
+    let financiamiento = existingGasto?.financiamiento;
+    if (gastoLogistico.fondosOrigen === 'propios') financiamiento = banco?.fondosCuenta?.moneda === 'USD'
+      ? buildFondosMulticuenta([banco.id], gastoLogistico.monto, logistica.fechaEmbarque, fondosOperacionKey('gastos', existingGasto?.id || ''), financiamiento, appData, { soloPropios: true })
+      : normalizeFinanciamientoPago({ origen: 'propios' });
+    if (gastoLogistico.fondosOrigen === 'financiero') financiamiento = banco?.fondosCuenta
+      ? buildFondosCompartidos('financiero', fondosSeleccion('cuenta', banco.id, banco.fondosCuenta.moneda), gastoLogistico.monto, logistica.fechaEmbarque, fondosOperacionKey('gastos', existingGasto?.id || ''), financiamiento)
+      : { version: 4, error: 'Configura la moneda y el inicio de la cuenta antes de utilizar fondos financieros.' };
 
     return normalizeGastoRecord({
       ...(existingGasto || {}),
+      ...(financiamiento ? { financiamiento } : {}),
       id: existingGasto?.id || gastoLogistico.gastoVinculadoId || generateId('gasto'),
       fecha: logistica.fechaEmbarque,
       tipoGastoId: tipoTransporte?.id || existingGasto?.tipoGastoId || '',
@@ -10726,6 +10913,13 @@ Notas importantes:
       cuentaBancoTipo: gastoLogistico.cuentaBancoTipo
     }, existingGasto);
     if (bankError) return `La OC se guardó, pero no se creó el gasto automático: ${bankError}`;
+    const candidate = buildAutoGastoLogisticaVenta(ventaRecord, existingGasto);
+    if (gastoLogistico.cuentaBancoId && !gastoLogistico.fondosOrigen && !candidate.financiamiento) return 'Elige el origen de fondos del gasto de envío para controlar su salida de la cuenta.';
+    const fundingError = validateFondosCompartidos(candidate, 'gastos');
+    if (fundingError) return fundingError;
+    const candidateData = { ...appData, gastos: [...(appData.gastos || []).filter((item) => item.id !== candidate.id), candidate] };
+    const bank = getCatalogRecordById('cuentasBancos', gastoLogistico.cuentaBancoId);
+    if (bank?.fondosCuenta && getControlFondosCuentas(candidateData, '9999-12-31').cuentas.find((item) => item.cuentaBancoId === bank.id)?.disponiblePropio == null) return 'Revisa el disponible de la cuenta antes de registrar el gasto automático de envío.';
     return '';
   }
 
@@ -12549,6 +12743,7 @@ Notas importantes:
   }
 
   function buildPreparedCloudImport(previewBase, snapshot, rawText, fileName) {
+    snapshot = prepareFondosPropiosSnapshot(snapshot);
     const workspaceId = FIRESTORE_WORKSPACE_ID_PLACEHOLDER;
     const records = [];
     const duplicates = { seen: new Set(), count: 0, messages: [] };
@@ -12757,7 +12952,11 @@ Notas importantes:
       sourceDeviceName,
       periodoTrabajoSeleccionado
     };
-    const prepared = hasRecognizedData ? buildPreparedCloudImport(preparedBase, snapshot, rawText, fileName) : null;
+    let prepared = null;
+    if (hasRecognizedData && !errors.length) {
+      try { prepared = buildPreparedCloudImport(preparedBase, snapshot, rawText, fileName); }
+      catch (error) { errors.push(cleanText(error.message) || 'El control de cuentas del respaldo requiere revisión.'); }
+    }
     if (prepared?.duplicateWarnings?.length) warnings.push(...prepared.duplicateWarnings);
     if (prepared?.duplicateCount > 0) warnings.push(`Se detectaron ${prepared.duplicateCount} duplicado(s) internos por ID/ruta dentro del JSON; se preparó solo un documento por clave.`);
 
@@ -13280,6 +13479,8 @@ Notas importantes:
     if (!methodSelect || !bankField || !bankSelect) return;
 
     const sync = () => {
+      const multi = form.querySelector('[data-funding-fields]')?.dataset.fundingMultiEnabled === 'true' && form.querySelector('[data-funding-origin]')?.value === 'multicuenta';
+      if (multi) { bankField.classList.add('is-hidden'); bankSelect.required = false; bankSelect.disabled = true; return; }
       const requiredBankType = getBankTypeForPaymentMethod(methodSelect.value);
       const requiresBank = Boolean(requiredBankType);
       const baseDisabled = bankSelect.dataset.bankBaseDisabled === 'true';
@@ -13311,12 +13512,21 @@ Notas importantes:
     };
 
     methodSelect.addEventListener('change', sync);
+    form.addEventListener('ksa-funding-mode-change', sync);
     sync();
   }
 
   function validateBankForPaymentMethod(record, existingRecord = null, allowDeposit = false) {
     if (!allowDeposit && !outgoingPaymentMethodAllowed(record.metodoPagoId || record.metodoPagoNombre, existingRecord)) {
       return 'Depósito solo está disponible para cobros. Selecciona otro método para esta salida.';
+    }
+    if (isFondosMulticuenta(record.financiamiento)) {
+      const method = record.metodoPagoSalidaId || record.metodoPagoId || record.metodoPagoNombre;
+      const type = getBankTypeForPaymentMethod(method);
+      if (!type || isCasaCreditPaymentMethod(method)) return 'Para el reparto selecciona el método bancario real con el que sale el dinero.';
+      const banks = getSelectableBankRecordsByType(type);
+      if (!(record.financiamiento.seleccionCuentas || []).every((id) => banks.some((bank) => bank.id === id))) return `Todas las cuentas seleccionadas deben admitir ${type}.`;
+      return '';
     }
     const requiredBankType = getBankTypeForPaymentMethod(record.metodoPagoId || record.metodoPagoNombre);
     if (!requiredBankType) return '';
@@ -19995,7 +20205,260 @@ Notas importantes:
     renderRoute();
   }
 
-  function isFondosCompartidos(funding) { return funding?.version === 4; }
+  function isFondosCompartidos(funding) { return [4, 5].includes(funding?.version); }
+
+  function isFondosMulticuenta(funding) { return funding?.version === 5; }
+
+  function fondosMulticuentaCuentaFields(funding) {
+    if (!isFondosMulticuenta(funding)) return {};
+    return { cuentaBancoId: '', cuentaBancoTipo: '', cuentaBancoNombre: [...new Set((funding.aportes || []).map((part) => part.cuentaBancoNombre))].filter(Boolean).join(' + ') };
+  }
+
+  function fondosSinOperacion(data, excludeKey) {
+    const result = { ...data };
+    for (const collection of ['pagosProveedores', 'gastos', 'casaGastos']) result[collection] = (data[collection] || []).filter((record) => fondosOperacionKey(collection, record.id) !== excludeKey);
+    result.cuentasBancos = (data.cuentasBancos || []).map((bank) => bank.fondosPropiosControl && Array.isArray(bank.fondosPropiosControl.movimientos)
+      ? { ...bank, fondosPropiosControl: { ...bank.fondosPropiosControl, movimientos: bank.fondosPropiosControl.movimientos.filter((movement) => movement.key !== excludeKey) } } : bank);
+    return result;
+  }
+
+  function getFondosPropiosAccountIds(collection, record) {
+    if (!record) return [];
+    if (collection === 'cuentasBancos') return [record.id];
+    if (collection === 'prestamosFinancieros') return [...new Set((record.abonos || []).map((payment) => payment.cuentaBancoId).filter(Boolean))];
+    if (!['cobros', 'pagosProveedores', 'gastos', 'casaGastos'].includes(collection)) return [];
+    return [...new Set([record.cuentaBancoId, ...(isFondosMulticuenta(record.financiamiento) ? record.financiamiento.seleccionCuentas || [] : [])].filter(Boolean))];
+  }
+
+  function getFondosPropiosMovimientos(collection, record, bank) {
+    if (!record || (collection !== 'prestamosFinancieros' && (record.activo === false || record.anulado === true || ['Anulado', 'Eliminado'].includes(record.estado) || isCloudDeletedRecord(record)))) return [];
+    const config = bank.fondosCuenta, canonical = (id) => getCanonicalBankId(id, [bank]);
+    const movement = (key, fecha, monto, moneda) => {
+      if (!bancoFechaValida(fecha)) throw new Error(`${key}: falta la fecha real del movimiento.`);
+      if (fecha <= config.fechaCorte) return [];
+      if (!fondosCuentaMoneyValido(Math.abs(monto)) || moneda !== config.moneda) throw new Error(`${key}: revisa el importe y la conversión a la moneda de ${bank.nombre}.`);
+      return monto ? [{ key, fecha, monto, moneda }] : [];
+    };
+    if (collection === 'prestamosFinancieros') return (record.abonos || []).filter((payment) => payment.activo !== false && payment.estado !== 'Anulado' && canonical(payment.cuentaBancoId) === bank.id).flatMap((payment) => {
+      if (payment.fechaPago <= config.fechaCorte) return [];
+      if (!['propios', 'financiero'].includes(payment.fondosOrigen)) throw new Error(`Abono ${payment.id}: falta clasificar el origen de sus fondos.`);
+      if (!fondosCuentaMoneyValido(payment.montoPagado) || payment.montoPagado <= 0) throw new Error('Importe del abono inválido.');
+      return payment.fondosOrigen === 'propios' ? movement(`prestamosFinancieros:${record.id}:abono:${payment.id}`, payment.fechaPago, -payment.montoPagado, payment.moneda) : [];
+    });
+    const key = `${collection}:${record.id}`, fecha = record.fechaPago || record.fechaCobro || record.fecha;
+    if (collection === 'cobros') {
+      if (canonical(record.cuentaBancoId) !== bank.id) return [];
+      const amount = record.montoRecibidoReal ?? record.montoCobrado;
+      if (!fondosCuentaMoneyValido(amount)) throw new Error(`${key}: importe recibido inválido.`);
+      return movement(key, fecha, amount, 'NIO');
+    }
+    if (collection === 'casaGastos' && record.estadoCreditoCasa === 'Pendiente') return [];
+    const funding = record.financiamiento;
+    if (isFondosMulticuenta(funding)) {
+      const parts = (funding.aportes || []).filter((part) => part.tipo === 'propios' && canonical(part.cuentaBancoId) === bank.id);
+      if (!parts.length) return [];
+      if (parts.some((part) => part.moneda !== config.moneda || !fondosCuentaMoneyValido(part.monto) || part.monto <= 0)) throw new Error(`${key}: la moneda o el importe del aporte propio no coinciden con la cuenta.`);
+      return movement(key, fecha, -sumMoney(parts, (part) => part.monto), config.moneda);
+    }
+    if (canonical(record.cuentaBancoId) !== bank.id || fecha <= config.fechaCorte) return [];
+    if (collection === 'casaGastos' && record.estadoCreditoCasa === 'Pagado' && !record.fechaPago) throw new Error(`${key}: falta la fecha real de pago del crédito Casa.`);
+    const total = record.montoPagado ?? record.monto;
+    let propio;
+    if (funding?.origen === 'propios') propio = total;
+    else if (isFondosCompartidos(funding)) propio = roundMoney(total - funding.montoFinanciero);
+    else if (['prestamo', 'mixto'].includes(funding?.origen)) propio = roundMoney(total - funding.montoPrestamo);
+    else throw new Error(`${key}: clasifica el origen de los fondos antes de utilizar esta cuenta.`);
+    if (propio === 0) return [];
+    if (propio < 0) throw new Error(`${key}: reparto propio inválido.`);
+    return movement(key, fecha, -propio, 'NIO');
+  }
+
+  function buildFondosPropiosControl(bank, movements, revision) {
+    const error = validateFondosCuentaInicio(bank.fondosCuenta);
+    if (error) throw new Error(error);
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('Revisión del control de cuentas inválida.');
+    const sorted = movements.slice().sort((a, b) => a.fecha.localeCompare(b.fecha) || b.monto - a.monto || a.key.localeCompare(b.key)), seen = new Set();
+    let balance = bank.fondosCuenta.saldoPropioInicial;
+    for (const item of sorted) {
+      if (!cleanText(item.key) || seen.has(item.key) || !bancoFechaValida(item.fecha) || item.fecha <= bank.fondosCuenta.fechaCorte || !fondosCuentaMoneyValido(Math.abs(item.monto)) || !item.monto || item.moneda !== bank.fondosCuenta.moneda) throw new Error('El control compartido de la cuenta requiere revisión; no se reiniciaron sus movimientos.');
+      seen.add(item.key); balance = roundMoney(balance + item.monto);
+      if (balance < 0) throw new Error(`Fondos propios insuficientes en ${bank.nombre} desde ${item.fecha}. Actualiza los datos y revisa el reparto.`);
+      if (!fondosCuentaMoneyValido(balance)) throw new Error('El saldo de la cuenta excede la precisión monetaria permitida.');
+    }
+    const result = { version: 1, revision, inicioFirma: bankConsolidationSignature(bank.fondosCuenta), movimientos: sorted };
+    if (JSON.stringify(result).length > 200000) throw new Error('El control de esta cuenta requiere un corte conciliado antes de agregar movimientos. No se modificaron sus históricos.');
+    return result;
+  }
+
+  function buildFondosAbono(origen, bancoId, moneda, monto, fecha, data = appData, excludeKey = '') {
+    const result = { fondosOrigen: origen, fondosFuentes: [] };
+    if (!['propios', 'financiero'].includes(origen)) return { ...result, error: 'Elige si el abono sale de recursos propios o de fondos de Financiero.' };
+    if (origen === 'propios') return result;
+    let pending = Math.round(monto * 100);
+    const candidates = [...(data.prestamosFinancieros || []).map((record) => ({ tipo: 'prestamo', record })), ...(data.ingresosFinancieros || []).map((record) => ({ tipo: 'ingreso', record }))]
+      .filter(({ tipo, record }) => record.activo && record.estado !== 'Anulado' && !isCloudDeletedRecord(record) && getCanonicalBankId(record.cuentaBancoId, data.cuentasBancos || []) === bancoId && record.moneda === moneda && (tipo === 'ingreso' ? record.fecha : record.fechaDesembolso) <= fecha)
+      .sort((a, b) => String(a.tipo === 'ingreso' ? a.record.fecha : a.record.fechaDesembolso).localeCompare(String(b.tipo === 'ingreso' ? b.record.fecha : b.record.fechaDesembolso)) || a.record.id.localeCompare(b.record.id));
+    for (const { tipo, record } of candidates) {
+      if (record._ingresoConflict || record._ingresoLocalOnly) return { ...result, error: 'Revisa los ingresos pendientes de confirmar antes de utilizar sus fondos.' };
+      const balance = getFuenteFinancieraFondos(tipo, record.id, data, excludeKey);
+      if (balance.error || !fondosCuentaMoneyValido(balance.disponibles)) return { ...result, error: balance.error || 'Disponible financiero inválido.' };
+      const used = Math.min(pending, Math.round(balance.disponibles * 100));
+      if (used) result.fondosFuentes.push({ tipo, id: record.id, monto: used / 100 });
+      pending -= used;
+      if (!pending) break;
+    }
+    return pending ? { ...result, error: 'Los fondos de Financiero en la cuenta y moneda elegidas no alcanzan para este abono.' } : result;
+  }
+
+  function prepareFondosPropiosSnapshot(data) {
+    const collections = ['cobros', 'pagosProveedores', 'gastos', 'casaGastos', 'prestamosFinancieros'];
+    const represented = new Set();
+    for (const collection of collections) for (const record of data[collection] || []) {
+      represented.add(`${collection}:${record.id}`);
+      if (collection === 'prestamosFinancieros') for (const payment of record.abonos || []) represented.add(`${collection}:${record.id}:abono:${payment.id}`);
+    }
+    return { ...data, cuentasBancos: (data.cuentasBancos || []).map((bank) => {
+      if (!bank.fondosCuenta) return bank;
+      if ((bank.fondosPropiosControl?.movimientos || []).some((movement) => !represented.has(movement.key))) throw new Error('El respaldo no contiene todos los movimientos del control de cuentas. Actualiza los datos y genera un respaldo completo.');
+      const movements = collections.flatMap((collection) => (data[collection] || []).flatMap((record) => getFondosPropiosMovimientos(collection, record, bank)));
+      return { ...bank, fondosPropiosRevision: 1, fondosPropiosControl: buildFondosPropiosControl(bank, movements, 1) };
+    }) };
+  }
+
+  function validateFondosAbono(payment, data = appData, options = {}) {
+    if (payment.fondosOrigen === undefined) return '';
+    if (!['propios', 'financiero'].includes(payment.fondosOrigen) || !Array.isArray(payment.fondosFuentes)) return 'Origen de fondos del abono inválido.';
+    if (payment.fondosOrigen === 'propios') return payment.fondosFuentes.length ? 'Un abono propio no debe consumir fuentes financieras.' : '';
+    const seen = new Set();
+    for (const part of payment.fondosFuentes) {
+      const source = getFuenteFinanciera(part.tipo, part.id, data), key = `${part.tipo}:${part.id}`;
+      if (!['prestamo', 'ingreso'].includes(part.tipo) || !source || seen.has(key) || !fondosCuentaMoneyValido(part.monto) || part.monto <= 0 || source.moneda !== payment.moneda || getCanonicalBankId(source.cuentaBancoId, data.cuentasBancos || []) !== getCanonicalBankId(payment.cuentaBancoId, data.cuentasBancos || [])) return 'Revisa las fuentes financieras del abono bancario.';
+      seen.add(key);
+      if (payment.activo !== false && payment.estado !== 'Anulado' && (!source.activo || source.estado === 'Anulado' || isCloudDeletedRecord(source) || (part.tipo === 'ingreso' ? source.fecha : source.fechaDesembolso) > payment.fechaPago)) return 'Una fuente del abono está anulada o es posterior a su fecha.';
+    }
+    return sumMoney(payment.fondosFuentes, (part) => part.monto) === payment.montoPagado ? '' : 'El reparto financiero debe cubrir exactamente el abono en su moneda.';
+  }
+
+  function validatePropiosMulticuentaConsumidos(data, previous = appData) {
+    const protectedAccounts = new Set(getFondosOperaciones(previous).filter((operation) => operation.activo && isFondosMulticuenta(operation.record.financiamiento))
+      .flatMap((operation) => operation.record.financiamiento.aportes || []).filter((part) => part.tipo === 'propios').map((part) => part.cuentaBancoId));
+    if (!protectedAccounts.size) return '';
+    const control = getControlFondosCuentas(data, '9999-12-31');
+    for (const id of protectedAccounts) {
+      const row = control.cuentas.find((item) => item.cuentaBancoId === id);
+      if (!row || row.disponiblePropio === null) return 'El cambio deja sin respaldo fondos propios ya utilizados en un reparto. Revisa o anula primero las salidas que los consumen.';
+    }
+    return '';
+  }
+
+  function buildFondosMulticuenta(cuentas, monto, fecha, excludeKey = '', original = null, data = appData, options = {}) {
+    const plan = { version: 5, origen: 'financiero_mixto', moneda: 'NIO', fechaOperacion: fecha, seleccionCuentas: Array.isArray(cuentas) ? [...cuentas] : [], montoFinanciero: 0, montoPropio: 0, aportes: [], fuentes: [] };
+    const fail = (error) => ({ ...plan, error });
+    if (!bancoFechaValida(fecha) || !fondosCuentaMoneyValido(monto) || monto <= 0) return fail('Indica una fecha real y un monto en C$ con hasta dos decimales.');
+    if (!plan.seleccionCuentas.length || new Set(plan.seleccionCuentas).size !== plan.seleccionCuentas.length) return fail('Selecciona las cuentas de origen, sin repetirlas.');
+    const cleanData = fondosSinOperacion(data, excludeKey), control = getControlFondosCuentas(cleanData, fecha), current = getControlFondosCuentas(cleanData, '9999-12-31');
+    const banks = data.cuentasBancos || [], canonical = (id) => getCanonicalBankId(id, banks), selected = [];
+    for (const id of plan.seleccionCuentas) {
+      const bank = banks.find((item) => item.id === id), row = control.cuentas.find((item) => item.cuentaBancoId === id), present = current.cuentas.find((item) => item.cuentaBancoId === id);
+      if (!bank?.activo || bank.consolidadoEnId || !bank.fondosCuenta || validateFondosCuentaInicio(bank.fondosCuenta)) return fail('Configura primero la moneda y el saldo propio inicial de cada cuenta seleccionada.');
+      if (fecha <= bank.fondosCuenta.fechaCorte) return fail(`La fecha debe ser posterior al corte inicial de ${bank.nombre}.`);
+      if (row?.disponiblePropio === null || present?.disponiblePropio === null || !row || !present) return fail(`Revisa los movimientos de ${bank.nombre} en Financiero → Fondos por cuenta antes de utilizarla.`);
+      selected.push({ bank, propio: Math.min(row.disponiblePropio, present.disponiblePropio) });
+    }
+    let pending = Math.round(monto * 100);
+    const rateFor = (bank) => {
+      if (bank.fondosCuenta.moneda === 'NIO') return null;
+      const saved = isFondosMulticuenta(original) && original.fechaOperacion === fecha ? original.aportes?.find((part) => canonical(part.cuentaBancoId) === bank.id && part.conversion)?.conversion : null;
+      if (saved) return { ...saved };
+      const rate = (data.tiposCambioFinancieros || []).filter((item) => item.activo !== false && canonical(item.bancoId) === bank.id && item.fecha <= fecha).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.version - a.version)[0];
+      if (!rate) return undefined;
+      return { monedaOrigen: 'USD', monedaDestino: 'NIO', tipo: 'compra', tasa: rate.compra, bancoId: bank.id, bancoNombre: rate.bancoNombre, tipoCambioId: rate.id, fechaTipoCambio: rate.fecha, version: rate.version, fechaOperacion: fecha };
+    };
+    const consume = (bank, available, tipo, id = '') => {
+      if (!pending || available <= 0) return '';
+      const conversion = rateFor(bank), currency = bank.fondosCuenta.moneda;
+      if (currency === 'USD' && (!conversion || !Number.isFinite(conversion.tasa) || conversion.tasa <= 0 || !Number.isSafeInteger(Math.round(conversion.tasa * 1000000)) || Math.abs(conversion.tasa * 1000000 - Math.round(conversion.tasa * 1000000)) > 0.00001)) return `Falta un cambio de compra válido para ${bank.nombre} en la fecha del pago.`;
+      const rate = conversion?.tasa || 1, capacity = Math.round(available * rate * 100), nio = Math.min(pending, capacity);
+      const native = currency === 'USD' ? roundMoney(nio / 100 / rate) : nio / 100;
+      if (!nio || native < 0.01) return '';
+      if (!fondosCuentaMoneyValido(native) || native > available) return 'No se pudo ajustar el reparto a centavos sin exceder los fondos disponibles.';
+      const part = { tipo, ...(id ? { id } : {}), cuentaBancoId: bank.id, cuentaBancoNombre: bank.nombre, moneda: currency, monto: native, montoNio: nio / 100,
+        ...(conversion ? { conversion: { ...conversion, montoOrigen: native } } : {}) };
+      plan.aportes.push(part);
+      if (tipo === 'propios') plan.montoPropio = roundMoney(plan.montoPropio + part.montoNio);
+      else { plan.fuentes.push({ ...part }); plan.montoFinanciero = roundMoney(plan.montoFinanciero + part.montoNio); }
+      pending -= nio;
+      return '';
+    };
+    // Prioridad global: todas las fuentes financieras seleccionadas antes de cualquier fondo propio.
+    for (const { bank } of options.soloPropios ? [] : selected) {
+      const candidates = [...(data.prestamosFinancieros || []).map((record) => ({ tipo: 'prestamo', record })), ...(data.ingresosFinancieros || []).map((record) => ({ tipo: 'ingreso', record }))]
+        .filter(({ tipo, record }) => record.activo && record.estado !== 'Anulado' && !isCloudDeletedRecord(record) && canonical(record.cuentaBancoId) === bank.id && record.moneda === bank.fondosCuenta.moneda && (tipo === 'ingreso' ? record.fecha : record.fechaDesembolso) <= fecha)
+        .sort((a, b) => String(a.tipo === 'ingreso' ? a.record.fecha : a.record.fechaDesembolso).localeCompare(String(b.tipo === 'ingreso' ? b.record.fecha : b.record.fechaDesembolso)) || a.tipo.localeCompare(b.tipo) || a.record.id.localeCompare(b.record.id));
+      for (const { tipo, record } of candidates) {
+        const balance = getFuenteFinancieraFondos(tipo, record.id, data, excludeKey);
+        if (balance.error || !fondosCuentaMoneyValido(balance.disponibles)) return fail(balance.error || 'Una fuente financiera tiene disponible inválido.');
+        const error = consume(bank, balance.disponibles, tipo, record.id);
+        if (error) return fail(error);
+      }
+    }
+    for (const { bank, propio } of selected) { const error = consume(bank, propio, 'propios'); if (error) return fail(error); }
+    if (pending) return fail(`Fondos insuficientes: faltan ${financieroMoney(pending / 100, 'NIO')}.`);
+    let previewId = '__fondos_preview__';
+    while ((cleanData.pagosProveedores || []).some((record) => record.id === previewId)) previewId += '_';
+    const candidate = { ...cleanData, pagosProveedores: [...(cleanData.pagosProveedores || []), { id: previewId, fechaPago: fecha, montoPagado: monto, activo: true, financiamiento: plan }] };
+    const error = validatePropiosMulticuentaConsumidos(candidate, candidate);
+    return error ? fail(error) : plan;
+  }
+
+  function validateFondosMulticuenta(operation, collection, data = appData, options = {}) {
+    const funding = operation.financiamiento, fecha = operation.fechaPago || operation.fecha, total = operation.montoPagado ?? operation.monto;
+    if (funding.error) return cleanText(funding.error);
+    if (funding.origen !== 'financiero_mixto' || funding.moneda !== 'NIO' || funding.fechaOperacion !== fecha || !bancoFechaValida(fecha)
+      || !fondosCuentaMoneyValido(total) || total <= 0 || !fondosCuentaMoneyValido(funding.montoFinanciero) || !fondosCuentaMoneyValido(funding.montoPropio)
+      || roundMoney(funding.montoFinanciero + funding.montoPropio) !== total) return 'El reparto no corresponde a la fecha y el importe de la operación.';
+    if (!Array.isArray(funding.seleccionCuentas) || !funding.seleccionCuentas.length || new Set(funding.seleccionCuentas).size !== funding.seleccionCuentas.length || !Array.isArray(funding.aportes) || !funding.aportes.length) return 'Selecciona las cuentas y revisa el reparto.';
+    if (!options.allowHistorical && isWorkPeriodClosed(fecha.slice(0, 7))) return 'No se pueden modificar fondos de un período cerrado.';
+    const active = operation.activo !== false && !['Anulado', 'Eliminado'].includes(operation.estado);
+    if (active && collection === 'casaGastos' && operation.estadoCreditoCasa === 'Pendiente') return 'Un crédito Casa pendiente no utiliza fondos. Registra su pago antes de distribuirlos.';
+    const banks = data.cuentasBancos || [], canonical = (id) => getCanonicalBankId(id, banks), seen = new Set();
+    const financial = [], own = new Map(); let nioTotal = 0, financed = 0;
+    for (const part of funding.aportes) {
+      const bank = banks.find((item) => item.id === canonical(part.cuentaBancoId)), key = `${part.tipo}:${part.id || part.cuentaBancoId}`;
+      if (!bank || !funding.seleccionCuentas.includes(part.cuentaBancoId) || seen.has(key) || !['propios', 'prestamo', 'ingreso'].includes(part.tipo)
+        || !fondosCuentaMoneyValido(part.monto) || part.monto <= 0 || !fondosCuentaMoneyValido(part.montoNio) || part.montoNio <= 0 || !['NIO', 'USD'].includes(part.moneda) || !cleanText(part.cuentaBancoNombre)) return 'Revisa las cuentas, monedas e importes de cada aporte.';
+      seen.add(key);
+      if (part.moneda === 'USD') {
+        const fx = part.conversion;
+        if (!fx || fx.monedaOrigen !== 'USD' || fx.monedaDestino !== 'NIO' || fx.tipo !== 'compra' || canonical(fx.bancoId) !== bank.id || !cleanText(fx.bancoNombre) || !cleanText(fx.tipoCambioId)
+          || !Number.isSafeInteger(fx.version) || fx.version < 1 || !bancoFechaValida(fx.fechaTipoCambio) || fx.fechaTipoCambio > fecha || fx.fechaOperacion !== fecha
+          || !Number.isFinite(fx.tasa) || fx.tasa <= 0 || !Number.isSafeInteger(Math.round(fx.tasa * 1000000)) || Math.abs(fx.tasa * 1000000 - Math.round(fx.tasa * 1000000)) > 0.00001 || fx.montoOrigen !== part.monto || part.monto !== roundMoney(part.montoNio / fx.tasa)) return 'Revisa la conversión guardada de cada aporte en US$.';
+      } else if (part.conversion || part.monto !== part.montoNio) return 'Los aportes en C$ no deben llevar conversión.';
+      if (active && ((!options.allowHistorical && !bank.activo) || !bank.fondosCuenta || validateFondosCuentaInicio(bank.fondosCuenta) || bank.fondosCuenta.moneda !== part.moneda || fecha <= bank.fondosCuenta.fechaCorte)) return 'Una cuenta está inactiva o no tiene un inicio válido para esta fecha y moneda.';
+      if (part.tipo === 'propios') own.set(bank.id, roundMoney((own.get(bank.id) || 0) + part.monto));
+      else {
+        const source = getFuenteFinanciera(part.tipo, part.id, data);
+        if (!source || canonical(source.cuentaBancoId) !== bank.id || source.moneda !== part.moneda) return 'Un aporte no corresponde a su fuente financiera.';
+        if (active && (!source.activo || source.estado === 'Anulado' || isCloudDeletedRecord(source) || (part.tipo === 'ingreso' ? source.fecha : source.fechaDesembolso) > fecha || source._ingresoConflict || source._ingresoLocalOnly)) return 'Una fuente financiera está anulada, es posterior al pago o requiere revisión.';
+        if (active && !options.skipAvailability && part.monto > getFuenteFinancieraFondos(part.tipo, part.id, data, fondosOperacionKey(collection, operation.id)).disponibles) return 'Fondos insuficientes en una fuente financiera del reparto.';
+        financial.push(part); financed = roundMoney(financed + part.montoNio);
+      }
+      nioTotal = roundMoney(nioTotal + part.montoNio);
+    }
+    if (nioTotal !== total || financed !== funding.montoFinanciero || bankConsolidationSignature(financial) !== bankConsolidationSignature(funding.fuentes)) return 'Los aportes no coinciden con el total o las fuentes del reparto.';
+    if (active && !options.skipAvailability) {
+      const without = fondosSinOperacion(data, fondosOperacionKey(collection, operation.id));
+      const atDate = getControlFondosCuentas(without, fecha), current = getControlFondosCuentas(without, '9999-12-31');
+      for (const [id, used] of own) {
+        const available = atDate.cuentas.find((row) => row.cuentaBancoId === id)?.disponiblePropio, present = current.cuentas.find((row) => row.cuentaBancoId === id)?.disponiblePropio;
+        if (available == null || present == null || used > Math.min(available, present)) return 'Fondos propios insuficientes o pendientes de revisión en una cuenta del reparto.';
+      }
+      const candidate = { ...without, [collection]: [...(without[collection] || []), operation] };
+      const error = validatePropiosMulticuentaConsumidos(candidate, candidate);
+      if (error) return error;
+    }
+    return '';
+  }
 
   function fondosOperacionKey(collection, id) { return `${collection}:${id}`; }
 
@@ -20005,10 +20468,15 @@ Notas importantes:
       activo: record.activo !== false && !['Anulado', 'Eliminado'].includes(record.estado) && !isCloudDeletedRecord(record)
         && !(collection === 'casaGastos' && record.estadoCreditoCasa === 'Pendiente'),
       fecha: record.fechaPago || record.fecha, monto: record.montoPagado ?? record.monto
-    })));
+    }))).concat((data.prestamosFinancieros || []).flatMap((loan) => (loan.abonos || []).map((payment) => ({
+      collection: 'abonosFinancieros', key: fondosOperacionKey('abonosFinancieros', `${loan.id}:${payment.id}`),
+      record: { ...payment, id: `${loan.id}:${payment.id}`, financiamiento: { version: 'abono', fuentes: payment.fondosFuentes || [] } },
+      activo: payment.activo !== false && payment.estado !== 'Anulado', fecha: payment.fechaPago, monto: payment.montoPagado
+    }))));
   }
 
   function getFondosPartes(funding) {
+    if (funding?.version === 'abono') return (funding.fuentes || []).map((part) => ({ ...part }));
     if (isFondosCompartidos(funding)) return (funding.fuentes || []).map((part) => ({ ...part }));
     if (!funding?.prestamoId) return [];
     return (funding.aplicaciones || [{ prestamoId: funding.prestamoId, monto: getFinanciamientoMontoMoneda(funding) }]).map((part) => ({ tipo: 'prestamo', id: part.prestamoId, monto: part.monto }));
@@ -20105,6 +20573,7 @@ Notas importantes:
 
   function validateFondosCompartidos(operation, collection, data = appData, options = {}) {
     const funding = operation.financiamiento;
+    if (isFondosMulticuenta(funding)) return validateFondosMulticuenta(operation, collection, data, options);
     if (!isFondosCompartidos(funding)) return '';
     if (funding.error) return cleanText(funding.error);
     const fecha = operation.fechaPago || operation.fecha, monto = Number(operation.montoPagado ?? operation.monto);
@@ -20165,6 +20634,7 @@ Notas importantes:
 
   function normalizeFinanciamientoPago(raw) {
     const source = isPlainObject(raw) ? raw : {};
+    if (isFondosMulticuenta(source)) return clonePlainObject(source, source);
     if (isFondosCompartidos(source)) return { ...source, fuentes: Array.isArray(source.fuentes) ? source.fuentes.map((part) => ({ ...part })) : source.fuentes, ...(source.conversion ? { conversion: { ...source.conversion } } : {}) };
     return {
       origen: cleanText(source.origen || 'sin_clasificar'),
@@ -20228,6 +20698,15 @@ Notas importantes:
       try { existing = JSON.parse(form.querySelector('[data-funding-fields]')?.dataset.fundingOriginal || 'null'); } catch (_) {}
     }
     if (existing) existing = { ...existing, pagoId: form.querySelector('[data-funding-fields]')?.dataset.fundingPaymentId || '' };
+    const multiBlock = form.querySelector('[data-funding-fields]');
+    if (origen === 'multicuenta' && multiBlock?.dataset.fundingMultiEnabled === 'true') {
+      const plan = buildFondosMulticuenta(fields.getAll('fondosCuentas'), monto, fecha, multiBlock.dataset.fundingOperationKey || '', existing);
+      if (!plan.error && multiBlock.dataset.fundingPlan && multiBlock.dataset.fundingPlan !== JSON.stringify(plan)) {
+        form.dispatchEvent(new Event('ksa-funding-amount-change'));
+        return { ...plan, error: 'El reparto cambió. Revisa la vista previa actualizada y vuelve a guardar.' };
+      }
+      return plan;
+    }
     if (['financiero', 'financiero_mixto'].includes(origen)) {
       const block = form.querySelector('[data-funding-fields]');
       return buildFondosCompartidos(origen, cleanText(fields.get('fondosPrestamoId')), origen === 'financiero' ? monto : Number(fields.get('fondosMontoPrestamo')), fecha, block?.dataset.fundingOperationKey || fondosOperacionKey('pagosProveedores', existing?.pagoId || ''), existing);
@@ -20350,6 +20829,7 @@ Notas importantes:
   }
 
   function formatFondosCompartidos(funding) {
+    if (isFondosMulticuenta(funding)) return funding.aportes.map((part) => `${part.cuentaBancoNombre} · ${part.tipo === 'propios' ? 'Propios' : 'Financiero'} ${financieroMoney(part.monto, part.moneda)}${part.conversion ? ` ≈ ${financieroMoney(part.montoNio, 'NIO')} (compra ${part.conversion.tasa})` : ''}`).join(' + ');
     const sources = getFondosPartes(funding).map((part) => {
       const record = getFuenteFinanciera(part.tipo, part.id);
       return `${part.tipo === 'ingreso' ? 'Ingreso' : 'Préstamo'} ${record?.concepto || record?.referencia || part.id}: ${financieroMoney(part.monto, funding.monedaOrigen)}`;
@@ -20369,23 +20849,39 @@ Notas importantes:
     return roundMoney(Math.max(calculated.totalAjustado - (existing ? calculateManualPagadoForCompra(existing.id, appData.pagosProveedores) : 0), 0));
   }
 
-  function renderOrigenFondos(source = null, pagoId = '', disabled = false, collection = 'pagosProveedores') {
+  function renderFondosMulticuentaSelector(funding) {
+    const selected = isFondosMulticuenta(funding) ? funding.seleccionCuentas : funding.bancoId ? [getCanonicalBankId(funding.bancoId, appData.cuentasBancos || [])] : [];
+    const banks = (appData.cuentasBancos || []).filter((bank) => !bank.consolidadoEnId && (bank.activo || selected.includes(bank.id)))
+      .sort((a, b) => (selected.includes(a.id) ? selected.indexOf(a.id) : selected.length) - (selected.includes(b.id) ? selected.indexOf(b.id) : selected.length) || a.nombre.localeCompare(b.nombre, 'es'));
+    return `<section data-funding-multi hidden><p>Selecciona las cuentas que pueden aportar. Se usa primero Financiero de todas ellas y después propios. Las flechas cambian la prioridad entre cuentas.</p>
+      <div>${banks.map((bank) => `<div class="funding-account-row" data-funding-account-row><label><input type="checkbox" name="fondosCuentas" value="${escapeHtml(bank.id)}" ${selected.includes(bank.id) ? 'checked' : ''} disabled> ${escapeHtml(bank.nombre)}${bank.fondosCuenta?.moneda ? ` · ${escapeHtml(bank.fondosCuenta.moneda)}` : ' · Configurar inicio en Financiero'}</label><div class="record-actions"><button type="button" class="secondary-action compact" data-funding-move="up" aria-label="Subir prioridad de ${escapeHtml(bank.nombre)}">↑</button><button type="button" class="secondary-action compact" data-funding-move="down" aria-label="Bajar prioridad de ${escapeHtml(bank.nombre)}">↓</button></div></div>`).join('')}</div>
+      <p class="compact-note">Al guardar en nube se verifica nuevamente el disponible de cada cuenta. Si otro equipo lo utilizó, se conserva tu copia para revisar el reparto.</p></section>`;
+  }
+
+  function renderFondosMulticuentaPreview(plan) {
+    const rows = (plan.aportes || []).map((part) => `<tr><td>${escapeHtml(part.cuentaBancoNombre)}</td><td>${part.tipo === 'propios' ? 'Propios' : 'Financiero'}</td><td>${escapeHtml(financieroMoney(part.monto, part.moneda))}</td><td>${escapeHtml(financieroMoney(part.montoNio, 'NIO'))}${part.conversion ? `<br><small>Compra ${escapeHtml(part.conversion.tasa)} · ${escapeHtml(formatDate(part.conversion.fechaTipoCambio))} · v${part.conversion.version}</small>` : ''}</td></tr>`).join('');
+    return `${plan.error ? `<p class="form-message is-error" role="alert">${escapeHtml(plan.error)}</p>` : '<p class="notice">Revisa cuánto saldrá de cada cuenta antes de guardar.</p>'}${rows ? `<div class="financial-loans-scroll"><table class="financial-bank-table"><caption>Salidas propuestas</caption><thead><tr><th scope="col">Cuenta</th><th scope="col">Fondos</th><th scope="col">Saldrá</th><th scope="col">Equivalente C$</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="3">Total cubierto</th><td>${escapeHtml(financieroMoney(roundMoney(plan.montoFinanciero + plan.montoPropio), 'NIO'))}</td></tr></tfoot></table></div>` : ''}`;
+  }
+
+  function renderOrigenFondos(source = null, pagoId = '', disabled = false, collection = 'pagosProveedores', multiEnabled = true) {
     const funding = source ? normalizeFinanciamientoPago(source) : { origen: 'propios', prestamoId: '', montoPrestamo: 0 };
     const loans = (appData.prestamosFinancieros || []).filter((loan) => (loan.activo && ['NIO','USD'].includes(loan.moneda)) || loan.id === funding.prestamoId);
-    return `<fieldset class="funding-fields" data-funding-fields data-funding-original="${escapeHtml(JSON.stringify(source || null))}" data-funding-payment-id="${escapeHtml(pagoId)}" data-funding-operation-key="${escapeHtml(fondosOperacionKey(collection, pagoId))}" ${disabled ? 'disabled' : ''}>
+    return `<fieldset class="funding-fields" data-funding-fields data-funding-multi-enabled="${multiEnabled}" data-funding-original="${escapeHtml(JSON.stringify(source || null))}" data-funding-payment-id="${escapeHtml(pagoId)}" data-funding-operation-key="${escapeHtml(fondosOperacionKey(collection, pagoId))}" ${disabled ? 'disabled' : ''}>
       <legend>Origen de fondos</legend>
       <div class="form-grid">
         <label class="form-field"><span>Financiar este pago con</span><select name="fondosOrigen" data-funding-origin>
           <option value="sin_clasificar" ${funding.origen === 'sin_clasificar' ? 'selected' : ''}>Sin clasificar</option>
           <option value="propios" ${funding.origen === 'propios' ? 'selected' : ''}>Recursos propios</option>
           <option value="financiero" ${funding.origen === 'financiero' ? 'selected' : ''}>Préstamos e Ingresos</option>
-          <option value="financiero_mixto" ${funding.origen === 'financiero_mixto' ? 'selected' : ''}>Mixto: propios y fondos de Financiero</option>
+          <option value="${multiEnabled ? 'multicuenta' : 'financiero_mixto'}" ${(isFondosMulticuenta(funding) || (!multiEnabled && funding.origen === 'financiero_mixto')) ? 'selected' : ''}>Mixto: propios y fondos de Financiero</option>
+          ${multiEnabled && funding.origen === 'financiero_mixto' && !isFondosMulticuenta(funding) ? '<option value="financiero_mixto" selected>Mixto de una cuenta · registro anterior</option>' : ''}
           ${collection === 'pagosProveedores' ? `<option value="prestamo" ${funding.origen === 'prestamo' ? 'selected' : ''}>Préstamo</option>
           <option value="mixto" ${funding.origen === 'mixto' ? 'selected' : ''}>Mixto: propios y préstamo</option>` : ''}
         </select></label>
         <label class="form-field" data-funding-loan-field><span>Cuenta u origen en C$ o US$</span><select name="fondosPrestamoId" data-funding-loan><option value="">Seleccionar préstamo o cuenta</option>${buildFinancieroDisponibleCuentaGroups().map((group) => { const value = fondosSeleccion('cuenta', group.cuentaBancoId, group.moneda); return `<option value="${escapeHtml(value)}" ${funding.seleccion === value ? 'selected' : ''}>Préstamos + Ingresos · ${escapeHtml(group.cuentaNombre)} · ${escapeHtml(financieroMoney(group.disponible, group.moneda))}</option>`; }).join('')}${(appData.ingresosFinancieros || []).filter((record) => record.activo || getFondosPartes(funding).some((part) => part.tipo === 'ingreso' && part.id === record.id)).map((record) => { const value = fondosSeleccion('ingreso', record.id, record.moneda); return `<option value="${escapeHtml(value)}" ${funding.seleccion === value ? 'selected' : ''}>Ingreso · ${escapeHtml(record.concepto)} · ${escapeHtml(getBankAccountDisplayName(record.cuentaBancoId, record.cuentaBancoNombre))} · ${escapeHtml(financieroMoney(getFuenteFinancieraFondos('ingreso', record.id, appData, fondosOperacionKey(collection, pagoId)).disponibles, record.moneda))}</option>`; }).join('')}${buildFinancieroCuentaGroups().filter((group) => group.prestamos > 1).map((group) => `<option value="${escapeHtml('pool:' + encodeURIComponent(JSON.stringify([group.cuentaBancoId, group.moneda])))}" ${funding.prestamoId === 'pool:' + encodeURIComponent(JSON.stringify([group.cuentaBancoId, group.moneda])) ? 'selected' : ''}>Cuenta combinada · ${escapeHtml(group.cuentaNombre)} · ${group.prestamos} préstamos · disponible ${escapeHtml(financieroMoney(group.disponible,group.moneda))}</option>`).join('')}${loans.map((loan) => `<option value="${escapeHtml(loan.id)}" ${loan.id === funding.prestamoId ? 'selected' : ''}>${escapeHtml(loan.acreedor)} · ${escapeHtml(loan.referencia)} · disponible ${escapeHtml(financieroMoney(getPrestamoFondos(loan.id, appData.pagosProveedores, pagoId).disponibles, loan.moneda))}${loan.activo ? '' : ' · anulado'}</option>`).join('')}</select></label>
         <label class="form-field" data-funding-amount-field><span>Parte pagada con fondos de Financiero C$</span><input type="number" min="0.01" step="0.01" name="fondosMontoPrestamo" value="${isFondosCompartidos(funding) ? funding.montoFinanciero.toFixed(2) : Number.isFinite(funding.montoPrestamo) && funding.montoPrestamo > 0 ? funding.montoPrestamo.toFixed(2) : ''}"></label>
       </div>
+      ${multiEnabled ? renderFondosMulticuentaSelector(funding) : ''}
       <input type="hidden" name="fondosTipoCambioId" value="">
       <p class="notice" data-funding-conversion aria-live="polite" hidden></p>
       <div data-funding-pool-preview aria-live="polite" hidden></div>
@@ -20399,6 +20895,22 @@ Notas importantes:
       let original = null;
       try { original = JSON.parse(block.dataset.fundingOriginal || 'null'); } catch (_) {}
       const sync = () => {
+        const multi = block.dataset.fundingMultiEnabled === 'true' && origin.value === 'multicuenta';
+        const multiField = block.querySelector('[data-funding-multi]');
+        if (multiField) multiField.hidden = !multi;
+        block.querySelectorAll('[name="fondosCuentas"]').forEach((input) => { input.disabled = !multi; });
+        form.dispatchEvent(new Event('ksa-funding-mode-change'));
+        if (multi) {
+          loanSelect.disabled = true; loanSelect.required = false; amount.disabled = true; amount.required = false;
+          block.querySelector('[data-funding-loan-field]').hidden = true; block.querySelector('[data-funding-amount-field]').hidden = true;
+          notice.hidden = true;
+          const fields = new FormData(form), plan = buildFondosMulticuenta(fields.getAll('fondosCuentas'), getFondosFormMonto(form, fields), cleanText(fields.get('fechaPago') || fields.get('fecha')), block.dataset.fundingOperationKey || '', original);
+          block.dataset.fundingPlan = JSON.stringify(plan);
+          const preview = block.querySelector('[data-funding-pool-preview]');
+          preview.hidden = false; preview.innerHTML = renderFondosMulticuentaPreview(plan);
+          return;
+        }
+        delete block.dataset.fundingPlan;
         const shared = ['financiero', 'financiero_mixto'].includes(origin.value);
         Array.from(loanSelect.options).forEach((option) => { if (option.value) { option.hidden = shared !== option.value.startsWith('fondos:'); option.disabled = option.hidden; } });
         if (loanSelect.selectedOptions[0]?.disabled) loanSelect.value = '';
@@ -20458,6 +20970,12 @@ Notas importantes:
         amount.value = amount.valueAsNumber.toFixed(2);
         sync();
       });
+      block.querySelectorAll('[data-funding-move]').forEach((button) => button.addEventListener('click', () => {
+        const row = button.closest('[data-funding-account-row]'), list = row.parentElement;
+        if (button.dataset.fundingMove === 'up' && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+        if (button.dataset.fundingMove === 'down' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+        sync();
+      }));
       form.addEventListener('input', sync); form.addEventListener('change', sync); form.addEventListener('ksa-funding-amount-change', sync); sync();
     });
   }
@@ -20472,6 +20990,11 @@ Notas importantes:
   }
 
   function validateFundingReplacement(incoming) {
+    for (const bank of appData.cuentasBancos || []) {
+      if (bank.fondosCuenta === undefined) continue;
+      const replacement = (incoming.cuentasBancos || []).find((item) => item.id === bank.id);
+      if (!replacement || bankConsolidationSignature(replacement.fondosCuenta) !== bankConsolidationSignature(bank.fondosCuenta)) return 'El respaldo omite o cambia el inicio de fondos propios de una cuenta. Usa fusión para conservarlo.';
+    }
     for (const operation of getFondosOperaciones(appData).filter((item) => item.activo && isFondosCompartidos(item.record.financiamiento))) {
       const replacement = (incoming[operation.collection] || []).find((item) => item.id === operation.record.id);
       if (!replacement || replacement.activo === false || JSON.stringify(normalizeFinanciamientoPago(replacement.financiamiento)) !== JSON.stringify(normalizeFinanciamientoPago(operation.record.financiamiento))) return 'El respaldo omite o cambia una operación con fondos aplicados. Usa fusión y conserva sus orígenes.';
@@ -20502,6 +21025,8 @@ Notas importantes:
   }
 
   function persistFundingOperation(before, targetState) {
+    const propiosError = validatePropiosMulticuentaConsumidos(appData, before);
+    if (propiosError) { appData = before; notifyAction(targetState, propiosError, 'error'); renderRoute(); return false; }
     try { markFondosPending(appData); localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); return true; }
     catch (_) {
       appData = before;
@@ -20511,10 +21036,11 @@ Notas importantes:
   }
 
   function getConversionesProveedores(pagos = appData.pagosProveedores) {
-    return (pagos || []).filter((pago) => pago.financiamiento?.conversion?.monedaOrigen === 'USD').map((pago) => {
+    const multi = (pagos || []).filter((pago) => isFondosMulticuenta(pago.financiamiento)).flatMap((pago) => pago.financiamiento.fuentes.filter((part) => part.conversion).map((part) => ({ pagoId: pago.id, fecha: pago.fechaPago, proveedor: pago.proveedorNombre || '', referencia: pago.facturaReferencia || '', prestamoId: part.tipo === 'prestamo' ? part.id : '', montoNio: part.montoNio, montoUsd: part.monto, tasa: part.conversion.tasa, banco: part.conversion.bancoNombre, fechaTipoCambio: part.conversion.fechaTipoCambio, tipoCambioId: part.conversion.tipoCambioId, version: part.conversion.version, activo: pago.activo !== false && pago.estado !== 'Anulado' })));
+    return multi.concat((pagos || []).filter((pago) => pago.financiamiento?.conversion?.monedaOrigen === 'USD').map((pago) => {
       const funding = pago.financiamiento, fx = funding.conversion;
       return { pagoId: pago.id, fecha: pago.fechaPago, proveedor: pago.proveedorNombre || '', referencia: pago.facturaReferencia || '', prestamoId: funding.prestamoId, montoNio: isFondosCompartidos(funding) ? funding.montoFinanciero : funding.montoPrestamo, montoUsd: fx.montoOrigen, tasa: fx.tasa, banco: fx.bancoNombre, fechaTipoCambio: fx.fechaTipoCambio, tipoCambioId: fx.tipoCambioId, version: fx.version, activo: pago.activo !== false && pago.estado !== 'Anulado' };
-    });
+    }));
   }
 
   function renderConversionesProveedores(records) {
@@ -20525,6 +21051,13 @@ Notas importantes:
   function remapFinanciamientoConversion(funding, bankMap) {
     if (!funding) return funding;
     const result = normalizeFinanciamientoPago(funding);
+    if (isFondosMulticuenta(result)) {
+      result.seleccionCuentas = result.seleccionCuentas.map((id) => bankMap.get(id) || id);
+      const remap = (part) => ({ ...part, cuentaBancoId: bankMap.get(part.cuentaBancoId) || part.cuentaBancoId,
+        ...(part.conversion ? { conversion: { ...part.conversion, bancoId: bankMap.get(part.conversion.bancoId) || part.conversion.bancoId } } : {}) });
+      result.aportes = result.aportes.map(remap); result.fuentes = result.fuentes.map(remap);
+      return result;
+    }
     if (isFondosCompartidos(result)) {
       const selected = parseFondosSeleccion(result.seleccion);
       result.bancoId = bankMap.get(result.bancoId) || result.bancoId;
@@ -20544,9 +21077,9 @@ Notas importantes:
     const loaded = new Set(operations.map((operation) => operation.key));
     const pending = (Array.isArray(source?.fondosAplicaciones) ? source.fondosAplicaciones : []).filter((reservation) => !loaded.has(fondosReservaKey(reservation)));
     if (!records.length && !pending.length) return '<p class="compact-note">Sin aplicaciones de fondos.</p>';
-    const labels = { pagosProveedores: 'Pago a proveedor', gastos: 'Gasto del negocio', casaGastos: 'Casa' };
+    const labels = { pagosProveedores: 'Pago a proveedor', gastos: 'Gasto del negocio', casaGastos: 'Casa', abonosFinancieros: 'Abono bancario' };
     return `<details><summary>Aplicaciones de fondos (${records.length + pending.length})</summary><ul class="funding-applications">${records.map((operation) => {
-      const record = operation.record, fx = record.financiamiento?.conversion;
+      const record = operation.record, fx = isFondosMulticuenta(record.financiamiento) ? record.financiamiento.fuentes.find((part) => part.tipo === tipo && part.id === id)?.conversion : record.financiamiento?.conversion;
       const compra = operation.collection === 'pagosProveedores' ? (appData.comprasProveedores || []).find((item) => item.id === record.compraProveedorId) : null;
       return `<li>${escapeHtml(labels[operation.collection])} · ${escapeHtml(formatDate(operation.fecha))} · ${escapeHtml([record.proveedorNombre, record.facturaReferencia || record.tipoGastoNombre || record.descripcion || record.id].filter(Boolean).join(' · '))} · ${escapeHtml(financieroMoney(operation.montoOrigen, source.moneda))}${compra?.ventaIds?.length ? ` · OC ${escapeHtml(compra.ventaIds.map(getCompraOcLabel).join(', '))}` : ''}${fx ? ` · compra C$ ${escapeHtml(fx.tasa)}/USD · ${escapeHtml(fx.bancoNombre)} · ${escapeHtml(formatDate(fx.fechaTipoCambio))} · v${fx.version}` : ''} · ${operation.activo ? 'Aplicado' : 'Anulado; fondos liberados'}</li>`;
     }).join('')}${pending.map((reservation) => `<li>${escapeHtml(reservation.pagoId)} · ${escapeHtml(financieroMoney(reservation.monto, source.moneda))} · Operación aún no descargada; fondos reservados.</li>`).join('')}</ul></details>`;
@@ -20646,6 +21179,8 @@ Notas importantes:
       if (!bancoFechaValida(payment.fechaPago) || payment.fechaPago < loan.fechaDesembolso) errors.push('La fecha del abono es inválida o anterior al desembolso.');
       if (payment.moneda !== loan.moneda || !cleanText(payment.cuentaBancoId) || !cleanText(payment.referencia)) errors.push('Abono: revisa moneda, cuenta de salida y referencia bancaria.');
       if (relations && !(relations.cuentasBancos || []).some((bank) => bank.id === payment.cuentaBancoId)) errors.push('La cuenta de salida de un abono no existe.');
+      const fondosError = validateFondosAbono(payment, relations || appData);
+      if (fondosError) errors.push(fondosError);
       if (!componentsValid(payment) || bancoCentavos(payment.montoPagado) <= 0 || !Number.isFinite(bancoCentavos(payment.montoPagado)) || bancoCentavos(payment.montoPagado) !== bancoCentavos(payment.capital) + bancoCentavos(payment.intereses) + bancoCentavos(payment.cargos)) errors.push('El importe pagado debe coincidir con capital, intereses y cargos, con hasta dos decimales.');
       if (!Array.isArray(payment.aplicaciones)) { errors.push('Las aplicaciones de un abono deben ser una lista.'); continue; }
       const assigned = { capital: 0, intereses: 0, cargos: 0 }; const used = new Set();
@@ -20792,6 +21327,7 @@ Notas importantes:
         <label class="form-field"><span>Intereses pagados</span><input type="number" name="interesesAbono" min="0" step="0.01" value="0" required></label>
         <label class="form-field"><span>Otros cargos pagados</span><input type="number" name="cargosAbono" min="0" step="0.01" value="0" required></label>
         <label class="form-field"><span>Cuenta de salida</span><select name="cuentaAbonoId" required><option value="">Seleccionar cuenta</option>${banks.map((bank) => `<option value="${escapeHtml(bank.id)}">${escapeHtml(bank.nombre)}</option>`).join('')}</select></label>
+        <label class="form-field"><span>Origen de fondos del abono</span><select name="fondosOrigenAbono" required><option value="">Elegir origen</option><option value="propios">Recursos propios</option><option value="financiero">Fondos de Financiero de esta cuenta</option></select></label>
         <label class="form-field"><span>Referencia del comprobante / liquidación</span><input name="referenciaAbono" maxlength="160" required></label>
         <label class="form-field financial-form-wide"><span>Observación / aplicación confirmada por el banco</span><textarea name="observacionAbono" rows="2" maxlength="2000"></textarea></label>
       </div>
@@ -20878,6 +21414,7 @@ Notas importantes:
     if (!bancoFechaValida(fecha) || fecha>todayInputValue() || fecha<loan.fechaDesembolso || isWorkPeriodClosed(fecha.slice(0,7))) { financieroError('El abono requiere una fecha real, abierta, desde el desembolso hasta hoy.'); return; }
     const bank=getCatalogRecordById('cuentasBancos',cleanText(fields.get('cuentaAbonoId')));
     if (!bank?.activo) { financieroError('Selecciona una cuenta de salida activa.'); return; }
+    if (!bank.fondosCuenta || validateFondosCuentaInicio(bank.fondosCuenta) || bank.fondosCuenta.moneda !== loan.moneda || fecha <= bank.fondosCuenta.fechaCorte) { financieroError('Configura el inicio de la cuenta en la moneda del abono y usa una fecha posterior al corte.'); return; }
     const capital=bancoCentavos(fields.get('capitalAbono')), intereses=bancoCentavos(fields.get('interesesAbono')), cargos=bancoCentavos(fields.get('cargosAbono')), total=bancoCentavos(fields.get('montoAbono'));
     if ([capital,intereses,cargos,total].some((amount) => !Number.isFinite(amount) || amount<0) || total<=0 || capital+intereses+cargos!==total) { financieroError('El total debe ser positivo e igual a capital + intereses + cargos, con hasta dos decimales.'); return; }
     const tipo=cleanText(fields.get('tipoAbono')), summary=bancoResumen(loan), selected=fields.getAll('cuotaIds').map(cleanText), aplicaciones=[];
@@ -20894,6 +21431,11 @@ Notas importantes:
     }
     const timestamp=nowIso(), abonos=bancoAbonos(loan);
     const payment={id:generateId('abonoBanco'),secuencia:abonos.length+1,tipo,fechaPago:fecha,moneda:loan.moneda,capital:capital/100,intereses:intereses/100,cargos:cargos/100,montoPagado:total/100,cuentaBancoId:bank.id,cuentaBancoNombre:bank.nombre,referencia:cleanText(fields.get('referenciaAbono')),observacion:cleanText(fields.get('observacionAbono')),aplicaciones,activo:true,estado:'Registrado',createdAt:timestamp,updatedAt:timestamp};
+    const fondos = buildFondosAbono(cleanText(fields.get('fondosOrigenAbono')), bank.id, loan.moneda, payment.montoPagado, fecha);
+    if (fondos.error) { financieroError(fondos.error); return; }
+    Object.assign(payment, fondos);
+    const candidate = { ...appData, prestamosFinancieros: appData.prestamosFinancieros.map((item) => item.id === loan.id ? { ...loan, abonos: [...abonos, payment] } : item) };
+    if (getControlFondosCuentas(candidate, '9999-12-31').cuentas.find((item) => item.cuentaBancoId === bank.id)?.disponiblePropio == null) { financieroError('Revisa el disponible de la cuenta antes de registrar el abono.'); return; }
     if (abonos.some((item) => bancoActivo(item) && item.fechaPago===fecha && item.referencia.toLowerCase()===payment.referencia.toLowerCase() && bancoCentavos(item.montoPagado)===total)) { financieroError('Ya existe un abono activo con esa fecha, referencia e importe.'); return; }
     saveBancoChange(loan,{...loan,abonos:[...abonos,payment],updatedAt:timestamp},tipo==='cancelacion'?'Cancelación bancaria registrada':'Abono al banco registrado',payment.id,payment.montoPagado);
   }
@@ -21385,8 +21927,196 @@ Notas importantes:
       ${records.length ? `<div class="financial-loans-scroll"><table class="financial-bank-table"><thead><tr><th>Fecha / concepto</th><th>Cuenta / moneda</th><th>Venta bruta</th><th>Costo pagado</th><th>Utilidad / neto</th><th>Disponible</th><th>Estado / acciones</th></tr></thead><tbody>${records.map((record) => `<tr class="${record.activo ? '' : 'is-annulled'}"><td>${escapeHtml(formatDate(record.fecha))}<br>${escapeHtml(record.concepto)}${record.observacion ? `<br>${escapeHtml(record.observacion)}` : ''}</td><td>${escapeHtml(getBankAccountDisplayName(record.cuentaBancoId, record.cuentaBancoNombre))}<br>${escapeHtml(record.moneda)}</td><td>${escapeHtml(financieroMoney(record.ventaBruta, record.moneda))}</td><td>${escapeHtml(financieroMoney(record.costo, record.moneda))}</td><td>${escapeHtml(financieroMoney(ingresoFinancieroNeto(record), record.moneda))}</td><td>${escapeHtml(financieroMoney(record.activo ? getFuenteFinancieraFondos('ingreso', record.id).disponibles : 0, record.moneda))}${renderFuenteFinancieraAplicaciones('ingreso', record.id)}</td><td>${record.activo ? 'Registrado' : `Anulado: ${escapeHtml(record.motivoAnulacion || '')}`} · ${isIngresoCloudPending(record) ? 'Pendiente de Guardar datos' : record._ingresoLocalOnly ? 'Respaldo local' : 'Compartido'}${renderIngresoCloudConflict(record)}${isWorkPeriodClosed(record.fecha.slice(0, 7)) ? ' · Período cerrado' : record.activo ? `<div class="financial-loan-actions">${editable ? `<button type="button" class="secondary-action compact" data-ingreso-edit="${escapeHtml(record.id)}">Editar</button>` : ''}${canCurrentRole('annulMovements') ? `<button type="button" class="danger-action compact" data-ingreso-annul="${escapeHtml(record.id)}">Anular</button>` : ''}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p>Sin ingresos registrados.</p>'}</article></section>`;
   }
 
+  function fondosCuentaMoneyValido(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+      && Number.isSafeInteger(Math.round(value * 100)) && Math.abs(value * 100 - Math.round(value * 100)) < 0.00001;
+  }
+
+  function validateFondosCuentaInicio(config) {
+    if (!isPlainObject(config) || config.version !== 1 || !['NIO', 'USD'].includes(config.moneda)
+      || !bancoFechaValida(config.fechaCorte) || !fondosCuentaMoneyValido(config.saldoPropioInicial)
+      || !cleanText(config.createdAt)) return 'Revisa la moneda, fecha y saldo propio inicial de la cuenta.';
+    return '';
+  }
+
+  // Consulta derivada: no crea movimientos, no altera los registros ni sus aplicaciones financieras.
+  function getControlFondosCuentas(data = appData, hasta = todayInputValue()) {
+    const banks = data.cuentasBancos || [], canonical = (id) => getCanonicalBankId(id, banks);
+    const rows = banks.filter((bank) => !bank.consolidadoEnId).map((bank) => {
+      const config = bank.fondosCuenta;
+      return { cuentaBancoId: bank.id, nombre: bank.nombre, activo: bank.activo !== false, config,
+        moneda: config?.moneda || '', entradas: 0, salidas: 0, saldoCalculado: null, disponiblePropio: null,
+        movimientos: [], incidencias: config === undefined ? ['Falta registrar el saldo propio inicial.'] : [validateFondosCuentaInicio(config)].filter(Boolean),
+        financieros: [] };
+    });
+    const byId = new Map(rows.map((row) => [row.cuentaBancoId, row]));
+    const incidencias = [], seen = new Set();
+    const issue = (row, message) => { if (!row.incidencias.includes(message)) row.incidencias.push(message); };
+    if (new Set(banks.map((bank) => bank.id)).size !== banks.length) incidencias.push('El catálogo contiene IDs de cuenta repetidos; revisa sus registros.');
+    const add = (collection, record, fecha, amount, entrada, moneda = 'NIO') => {
+      const row = byId.get(canonical(record.cuentaBancoId));
+      if (!row) {
+        if (record.cuentaBancoId) incidencias.push(`${collection} ${record.id}: cuenta no encontrada.`);
+        else if (paymentMethodRequiresBank(record.metodoPagoId || record.metodoPagoNombre)) incidencias.push(`${collection} ${record.id}: falta la cuenta del movimiento.`);
+        return;
+      }
+      if (!row.config || validateFondosCuentaInicio(row.config)) return;
+      if (!bancoFechaValida(fecha)) { issue(row, `${collection} ${record.id}: fecha no determinada.`); return; }
+      if (fecha <= row.config.fechaCorte || fecha > hasta) return;
+      const key = `${collection}:${record.id}`;
+      if (!record.id || seen.has(key)) { issue(row, `${collection}: ID ausente o repetido.`); return; }
+      seen.add(key);
+      if (!fondosCuentaMoneyValido(amount) || (amount > 0 && moneda !== row.moneda)) {
+        issue(row, `${collection} ${record.id}: importe o conversión a ${row.moneda} sin determinar.`); return;
+      }
+      if (!amount) return;
+      row.movimientos.push({ key, fecha, entrada, monto: amount, referencia: record.facturaReferencia || record.numeroDocumento || record.descripcion || record.id });
+      if (entrada) row.entradas = roundMoney(row.entradas + amount);
+      else row.salidas = roundMoney(row.salidas + amount);
+    };
+    const active = (record) => record.activo !== false && record.anulado !== true
+      && !['Anulado', 'Eliminado'].includes(record.estado) && !isCloudDeletedRecord(record);
+    for (const record of data.cobros || []) {
+      if (active(record)) add('Cobro', record, record.fechaCobro, record.montoRecibidoReal ?? record.montoCobrado, true);
+    }
+    // Compras y logística se cuentan exclusivamente mediante su pago/gasto generado.
+    for (const collection of ['pagosProveedores', 'gastos', 'casaGastos']) {
+      for (const record of data[collection] || []) {
+        if (!active(record) || (collection === 'casaGastos' && record.estadoCreditoCasa === 'Pendiente')) continue;
+        const row = byId.get(canonical(record.cuentaBancoId)), funding = record.financiamiento;
+        const fecha = record.fechaPago || record.fecha;
+        if (isFondosMulticuenta(funding)) {
+          const operationKey = `${collection}:${record.id}`;
+          if (seen.has(operationKey)) { incidencias.push(`${operationKey}: ID de operación repetido.`); continue; }
+          seen.add(operationKey);
+          if (!Array.isArray(funding.aportes)) { incidencias.push(`${operationKey}: falta el reparto.`); continue; }
+          funding.aportes.forEach((part, index) => {
+            if (part.tipo === 'propios') add(collection, { ...record, id: `${record.id}:propios:${index}`, cuentaBancoId: part.cuentaBancoId }, fecha, part.monto, false, part.moneda);
+          });
+          continue;
+        }
+        if (row?.config && !validateFondosCuentaInicio(row.config)) {
+          if (collection === 'casaGastos' && record.estadoCreditoCasa === 'Pagado' && !record.fechaPago) {
+            if (fecha > row.config.fechaCorte || String(record.updatedAt || '').slice(0, 10) > row.config.fechaCorte) issue(row, `Casa ${record.id}: falta la fecha real y el origen del pago del crédito.`);
+            continue;
+          }
+          if (bancoFechaValida(fecha) && (fecha <= row.config.fechaCorte || fecha > hasta)) continue;
+        }
+        const total = record.montoPagado ?? record.monto;
+        let propio;
+        if (funding?.origen === 'propios') propio = total;
+        else if (['financiero', 'financiero_mixto'].includes(funding?.origen) && isFondosCompartidos(funding)) propio = roundMoney(total - funding.montoFinanciero);
+        else if (['prestamo', 'mixto'].includes(funding?.origen)) propio = roundMoney(total - funding.montoPrestamo);
+        else {
+          if (row) issue(row, `${collection} ${record.id}: origen de fondos sin clasificar.`);
+          else add(collection, record, fecha, NaN, false);
+          continue;
+        }
+        // El importe del gasto/pago está en C$. No aplicar una tasa actual a una salida propia histórica.
+        add(collection, record, fecha, propio, false, 'NIO');
+      }
+    }
+    for (const loan of data.prestamosFinancieros || []) {
+      for (const payment of loan.abonos || []) {
+        if (!active(payment)) continue;
+        const row = byId.get(canonical(payment.cuentaBancoId));
+        if (!row?.config || validateFondosCuentaInicio(row.config) || payment.fechaPago <= row.config.fechaCorte || payment.fechaPago > hasta) continue;
+        // Los abonos heredados indican cuenta y moneda, pero no identifican qué fondos los cubrieron.
+        if (payment.fondosOrigen === 'propios') add('prestamosFinancieros', { ...payment, id: `${loan.id}:abono:${payment.id}` }, payment.fechaPago, payment.montoPagado, false, payment.moneda);
+        else if (payment.fondosOrigen !== 'financiero') issue(row, `Abono ${payment.id}: salida de ${financieroMoney(payment.montoPagado, payment.moneda)} pendiente de clasificar entre propios y Financiero.`);
+      }
+    }
+    for (const [tipo, collection] of [['prestamo', 'prestamosFinancieros'], ['ingreso', 'ingresosFinancieros']]) {
+      for (const source of data[collection] || []) {
+        if (!active(source) || (tipo === 'ingreso' ? source.fecha : source.fechaDesembolso) > hasta) continue;
+        const row = byId.get(canonical(source.cuentaBancoId));
+        if (!row) { incidencias.push(`Fuente financiera ${source.id}: cuenta no encontrada.`); continue; }
+        if (!['NIO', 'USD'].includes(source.moneda)) { issue(row, `Fuente ${source.id}: moneda no admitida.`); continue; }
+        const balance = getFuenteFinancieraFondos(tipo, source.id, data);
+        if (balance.error || !fondosCuentaMoneyValido(balance.disponibles)) issue(row, `Fuente ${source.id}: ${balance.error || 'disponible financiero inválido.'}`);
+        else {
+          let group = row.financieros.find((item) => item.moneda === source.moneda);
+          if (!group) { group = { moneda: source.moneda, disponible: 0 }; row.financieros.push(group); }
+          group.disponible = roundMoney(group.disponible + balance.disponibles);
+        }
+        if (source._ingresoConflict || source._ingresoLocalOnly || source._fondosLocalOnly) issue(row, `Fuente ${source.id}: requiere confirmar su estado compartido.`);
+        if (row.moneda && source.moneda !== row.moneda) issue(row, `Fuente ${source.id}: moneda distinta de la configurada para la cuenta.`);
+      }
+    }
+    const loaded = new Set((data.cobros || []).map((record) => `cobros:${record.id}`));
+    getFondosOperaciones(data).forEach((operation) => loaded.add(operation.key));
+    for (const loan of data.prestamosFinancieros || []) for (const payment of loan.abonos || []) loaded.add(`prestamosFinancieros:${loan.id}:abono:${payment.id}`);
+    for (const row of rows) {
+      const shared = row.config && banks.find((bank) => bank.id === row.cuentaBancoId)?.fondosPropiosControl;
+      if (!shared) continue;
+      try {
+        if (shared.version !== 1 || shared.inicioFirma !== bankConsolidationSignature(row.config) || !Array.isArray(shared.movimientos)) throw new Error('Control compartido inválido.');
+        buildFondosPropiosControl({ nombre: row.nombre, fondosCuenta: row.config }, shared.movimientos, shared.revision);
+        for (const movement of shared.movimientos) if (!loaded.has(movement.key) && movement.monto < 0) add('Reserva compartida', { id: movement.key, cuentaBancoId: row.cuentaBancoId }, movement.fecha, -movement.monto, false, movement.moneda);
+      } catch (_) { issue(row, 'El control compartido de la cuenta requiere revisión. Actualiza los datos; no se reinició su saldo.'); }
+    }
+    for (const row of rows) {
+      if (!row.config || validateFondosCuentaInicio(row.config)) continue;
+      if (row.config.fechaCorte > hasta) issue(row, 'El corte inicial es posterior a la fecha consultada.');
+      row.movimientos.sort((a, b) => a.fecha.localeCompare(b.fecha) || Number(b.entrada) - Number(a.entrada) || a.key.localeCompare(b.key));
+      let running = row.config.saldoPropioInicial;
+      for (const movement of row.movimientos) {
+        running = roundMoney(running + (movement.entrada ? movement.monto : -movement.monto));
+        if (running < 0) issue(row, `Saldo propio negativo desde ${movement.fecha}. Revisa los movimientos.`);
+      }
+      row.saldoCalculado = running;
+      // Una cifra parcial nunca debe presentarse como dinero utilizable.
+      if (!row.incidencias.length && !incidencias.length) row.disponiblePropio = running;
+    }
+    return { cuentas: rows, incidencias };
+  }
+
+  function renderFondosCuentas() {
+    const control = getControlFondosCuentas(), banks = getCatalogRecords('cuentasBancos').filter((bank) => bank.activo && !bank.consolidadoEnId && bank.fondosCuenta === undefined);
+    return `<section class="financiero-shell"><section class="hero"><div><span class="eyebrow">Financiamiento de la operación</span><h1>Fondos por cuenta</h1><p class="lead">Fondos propios y financieros separados por cuenta y moneda.</p></div></section>
+      ${renderFinancieroTabs()}
+      <p class="notice">Consulta de los movimientos registrados. No reserva fondos ni distribuye pagos entre varias cuentas. Actualiza los datos para incorporar movimientos de otros equipos.</p>
+      <p class="form-message ${financieroState.messageType === 'error' ? 'is-error' : 'is-success'}" role="status" ${financieroState.message ? '' : 'hidden'}>${escapeHtml(financieroState.message)}</p>
+      ${control.incidencias.length ? `<article class="panel-card"><h2>Movimientos por revisar</h2><ul>${control.incidencias.map((message) => `<li>${escapeHtml(message)}</li>`).join('')}</ul></article>` : ''}
+      ${canCurrentRole('editCatalogs') && banks.length ? `<article class="panel-card"><h2>Registrar saldo propio inicial</h2><form data-fondos-cuenta-form><div class="financial-form-grid">
+        <label class="form-field"><span>Cuenta</span><select name="cuentaBancoId" required><option value="">Seleccionar cuenta</option>${banks.map((bank) => `<option value="${escapeHtml(bank.id)}">${escapeHtml(bank.nombre)}</option>`).join('')}</select></label>
+        <label class="form-field"><span>Moneda de la cuenta</span><select name="moneda" required><option value="NIO">C$ · NIO</option><option value="USD">US$ · USD</option></select></label>
+        <label class="form-field"><span>Saldo propio al cierre de la fecha</span><input type="number" name="saldoPropioInicial" min="0" step="0.01" required></label>
+        <label class="form-field"><span>Fecha de corte</span><input type="date" name="fechaCorte" max="${todayInputValue()}" required></label></div>
+        <p class="compact-note">Solo dinero propio, sin incluir préstamos ni ingresos de Financiero. Incluye lo ocurrido hasta el cierre de esa fecha; se suman y restan únicamente movimientos posteriores. No registres como saldo el límite de una tarjeta de crédito. El inicio se conserva y no se sobrescribe desde este formulario.</p>
+        <label><input type="checkbox" name="confirmado" required> Confirmo la moneda y el saldo propio al cierre de la fecha indicada.</label>
+        <div class="form-actions"><button type="submit" class="card-action">Registrar inicio de la cuenta</button></div></form></article>` : ''}
+      ${control.cuentas.length ? control.cuentas.map((row) => `<article class="panel-card"><h2>${escapeHtml(row.nombre)}${row.activo ? '' : ' · Inactiva'}</h2>
+        ${row.config && !validateFondosCuentaInicio(row.config) ? `<p>Inicio: ${escapeHtml(financieroMoney(row.config.saldoPropioInicial, row.moneda))} al cierre del ${escapeHtml(formatDate(row.config.fechaCorte))}.</p><p>Cobros posteriores: ${escapeHtml(financieroMoney(row.entradas, row.moneda))} · Salidas propias identificadas: ${escapeHtml(financieroMoney(row.salidas, row.moneda))}.</p><p><strong>Disponible propio: ${row.disponiblePropio === null ? 'Pendiente de revisión' : escapeHtml(financieroMoney(row.disponiblePropio, row.moneda))}</strong></p>` : ''}
+        <p>Financiero según aplicaciones registradas: ${row.financieros.length ? row.financieros.map((group) => escapeHtml(financieroMoney(group.disponible, group.moneda))).join(' · ') : 'Sin fondos registrados'}.</p>
+        ${row.incidencias.length ? `<ul>${row.incidencias.map((message) => `<li>${escapeHtml(message)}</li>`).join('')}</ul>` : ''}
+        ${row.movimientos.length ? `<details><summary>Ver movimientos propios posteriores al corte (${row.movimientos.length})</summary><div class="financial-loans-scroll"><table class="financial-bank-table"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Entrada</th><th>Salida</th></tr></thead><tbody>${row.movimientos.map((movement) => `<tr><td>${escapeHtml(formatDate(movement.fecha))}</td><td>${escapeHtml(movement.key)} · ${escapeHtml(movement.referencia)}</td><td>${movement.entrada ? escapeHtml(financieroMoney(movement.monto, row.moneda)) : '—'}</td><td>${movement.entrada ? '—' : escapeHtml(financieroMoney(movement.monto, row.moneda))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</article>`).join('') : '<p class="notice">Registra primero las cuentas en Catálogos → Bancos.</p>'}
+    </section>`;
+  }
+
+  function saveFondosCuentaInicio(form) {
+    if (!requireRolePermission('editCatalogs', financieroState)) return;
+    const fields = new FormData(form), id = cleanText(fields.get('cuentaBancoId'));
+    const bank = appData.cuentasBancos.find((item) => item.id === id);
+    const config = { version: 1, moneda: cleanText(fields.get('moneda')), fechaCorte: cleanText(fields.get('fechaCorte')),
+      saldoPropioInicial: fields.get('saldoPropioInicial') === '' ? NaN : Number(fields.get('saldoPropioInicial')), createdAt: nowIso() };
+    const error = validateFondosCuentaInicio(config);
+    if (!bank?.activo || bank.consolidadoEnId || bank.fondosCuenta !== undefined) { financieroError('Selecciona una cuenta activa que todavía no tenga inicio de fondos propios.'); return; }
+    if (error || config.fechaCorte > todayInputValue() || !fields.has('confirmado')) { financieroError(error || 'Confirma el saldo y una fecha de corte que no sea futura.'); return; }
+    const sources = [...(appData.prestamosFinancieros || []), ...(appData.ingresosFinancieros || [])].filter((source) => source.activo !== false && source.estado !== 'Anulado' && !isCloudDeletedRecord(source) && getCanonicalBankId(source.cuentaBancoId, appData.cuentasBancos) === id);
+    if (sources.some((source) => source.moneda !== config.moneda)) { financieroError('La moneda no coincide con las fuentes financieras de esta cuenta. Revisa sus registros antes de configurar el inicio.'); return; }
+    const next = { ...appData, cuentasBancos: appData.cuentasBancos.map((item) => item.id === id ? { ...item, fondosCuenta: config, updatedAt: config.createdAt } : item) };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
+    catch (_) { financieroError('No se pudo guardar el inicio. No se aplicaron cambios.'); return; }
+    appData = next;
+    registerSessionChange({ module: 'Catálogos', operation: 'editar', recordId: id, sourceModule: 'cuentasBancos' });
+    financieroState.message = 'Inicio registrado en este dispositivo. Usa Guardar datos para compartir la configuración de la cuenta. Los movimientos anteriores no se modificaron.';
+    financieroState.messageType = 'success';
+    renderRoute();
+  }
+
   function renderFinancieroTabs() {
-    return `<nav class="form-actions" aria-label="Secciones de Financiero">${[['prestamos', 'Préstamos'], ['ingresos', 'Ingresos'], ['monedas', 'Monedas']].map(([tab, label]) => `<button type="button" class="${financieroState.tab === tab ? 'card-action' : 'secondary-action'}" data-financiero-tab="${tab}" aria-pressed="${financieroState.tab === tab}">${label}</button>`).join('')}</nav>`;
+    return `<nav class="form-actions" aria-label="Secciones de Financiero">${[['prestamos', 'Préstamos'], ['ingresos', 'Ingresos'], ['monedas', 'Monedas'], ['cuentas', 'Fondos por cuenta']].map(([tab, label]) => `<button type="button" class="${financieroState.tab === tab ? 'card-action' : 'secondary-action'}" data-financiero-tab="${tab}" aria-pressed="${financieroState.tab === tab}">${label}</button>`).join('')}</nav>`;
   }
 
   function renderTiposCambioFinancieros() {
@@ -21507,6 +22237,7 @@ Notas importantes:
   }
 
   function renderFinanciero() {
+    if (financieroState.tab === 'cuentas') return renderFondosCuentas();
     if (financieroState.tab === 'ingresos') return renderIngresosFinancieros();
     if (financieroState.tab === 'monedas') return renderTiposCambioFinancieros();
     const loans = appData.prestamosFinancieros || [];
@@ -21586,6 +22317,8 @@ Notas importantes:
 
   function persistFinancieroRecords(records) {
     const next = { ...appData, prestamosFinancieros: records, metadata: { ...appData.metadata, updatedAt: nowIso() } };
+    const propiosError = validatePropiosMulticuentaConsumidos(next);
+    if (propiosError) { financieroError(propiosError); return false; }
     // Persist first: quota/storage failures must not leave an apparent successful operation.
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
     catch (_) { financieroError('No se pudo guardar el préstamo en este dispositivo. No se aplicaron cambios.'); return false; }
@@ -21674,6 +22407,7 @@ Notas importantes:
   }
 
   function bindFinancieroActions() {
+    viewRoot.querySelector('[data-fondos-cuenta-form]')?.addEventListener('submit', (event) => { event.preventDefault(); saveFondosCuentaInicio(event.currentTarget); });
     viewRoot.querySelectorAll('[data-financiero-toggle]').forEach((button) => button.addEventListener('click', () => {
       const detail = document.getElementById(button.getAttribute('aria-controls'));
       if (!detail) return;
@@ -22008,6 +22742,7 @@ Notas importantes:
   }
 
   function getFondosAuditParts(funding) {
+    if (isFondosMulticuenta(funding)) return (funding.fuentes || []).map((part) => ({ ...part }));
     const parts = getFondosPartes(funding), total = sumMoney(parts, (part) => part.monto);
     const amount = isFondosCompartidos(funding) ? funding.montoFinanciero : funding?.montoPrestamo || 0;
     let cumulative = 0, assigned = 0;
@@ -22020,14 +22755,15 @@ Notas importantes:
   }
 
   function getConversionesFondos(data = appData) {
-    return getFondosOperaciones(data).filter((operation) => operation.record.financiamiento?.conversion?.monedaOrigen === 'USD').map((operation) => {
+    const multi = getFondosOperaciones(data).filter((operation) => isFondosMulticuenta(operation.record.financiamiento)).flatMap((operation) => operation.record.financiamiento.fuentes.filter((part) => part.conversion).map((part) => ({ id: operation.record.id, collection: operation.collection, fecha: operation.fecha, activo: operation.activo, referencia: operation.record.facturaReferencia || operation.record.tipoGastoNombre || operation.record.descripcion || operation.record.id, montoNio: part.montoNio, montoUsd: part.monto, conversion: { ...part.conversion }, fuentes: [{ ...part }] })));
+    return multi.concat(getFondosOperaciones(data).filter((operation) => operation.record.financiamiento?.conversion?.monedaOrigen === 'USD').map((operation) => {
       const funding = operation.record.financiamiento, fx = funding.conversion;
       return { id: operation.record.id, collection: operation.collection, fecha: operation.fecha, activo: operation.activo,
         referencia: operation.record.facturaReferencia || operation.record.tipoGastoNombre || operation.record.descripcion || operation.record.id,
         montoNio: isFondosCompartidos(funding) ? funding.montoFinanciero : funding.montoPrestamo,
         montoUsd: fx.montoOrigen, conversion: { ...fx }, fuentes: getFondosAuditParts(funding)
       };
-    });
+    }));
   }
 
   function buildResumenFinanciamiento(options) {
@@ -22505,6 +23241,14 @@ Notas importantes:
 
   function fondosExcelCells(record, finance) {
     const funding = record.financiamiento, shared = isFondosCompartidos(funding), parts = getFondosAuditParts(funding);
+    if (isFondosMulticuenta(funding)) {
+      const detail = funding.aportes.map((part) => `${part.cuentaBancoNombre} · ${part.tipo === 'propios' ? 'Propios' : 'Financiero'}: ${financieroMoney(part.monto, part.moneda)} ≈ ${financieroMoney(part.montoNio, 'NIO')}`).join('\n');
+      const converted = funding.aportes.filter((part) => part.conversion), rates = converted.map((part) => `${part.cuentaBancoNombre}: ${part.conversion.tasa}`).join('\n');
+      return [xlsxText('Mixto automático · varias cuentas'), xlsxText(detail), xlsxMoney(funding.montoFinanciero), xlsxMoney(funding.montoPropio), xlsxText([...new Set(funding.aportes.map((part) => part.moneda))].join(' + ')),
+        xlsxText(funding.aportes.map((part) => `${part.cuentaBancoNombre}: ${financieroMoney(part.monto, part.moneda)}`).join('\n')), xlsxText(rates),
+        xlsxText(converted.map((part) => part.conversion.bancoNombre).join('\n')), xlsxText(converted.map((part) => part.conversion.fechaTipoCambio).join('\n')),
+        xlsxText(converted.map((part) => String(part.conversion.version)).join('\n')), xlsxText(converted.map((part) => part.conversion.tipoCambioId).join('\n'))];
+    }
     const amount = shared ? funding.montoFinanciero : funding?.montoPrestamo || 0, total = record.montoPagado ?? record.monto;
     const names = parts.map((part) => {
       const origin = part.tipo === 'ingreso' ? finance.registrosIngresos.find((item) => item.id === part.id) : finance.registrosPrestamos.find((item) => item.id === part.id);
@@ -22674,7 +23418,7 @@ Notas importantes:
       rows.push([xlsxText(loan.referencia),xlsxNumber(calendar.version),xlsxNumber(cuota.numero),xlsxDate(cuota.fechaVencimiento),xlsxText(loan.moneda),xlsxCurrency(cuota.capital,loan.moneda),xlsxCurrency(cuota.intereses,loan.moneda),xlsxCurrency(cuota.cargos,loan.moneda),xlsxCurrency(balance.pagado,loan.moneda),xlsxCurrency(balance.total,loan.moneda),xlsxText(status),xlsxText(calendar.referencia)]);
     }
     rows.push([], [xlsxSubtitle('Historial de abonos bancarios')], xlsxHeaderRow(['Fecha', 'Préstamo', 'Tipo de abono', 'Moneda', 'Capital', 'Intereses', 'Cargos', 'Total pagado', 'Estado', 'Comprobante', 'Cuenta', 'Aplicación / anulación']));
-    for(const loan of f.registrosPrestamos)for(const abono of bancoAbonos(loan))rows.push([xlsxDate(abono.fechaPago),xlsxText(loan.referencia),xlsxText({cuota:'Cuota',anticipo_cuotas:'Anticipo cuotas',anticipo_capital:'Anticipo capital',cancelacion:'Liquidación'}[abono.tipo]||abono.tipo),xlsxText(loan.moneda),xlsxCurrency(abono.capital,loan.moneda),xlsxCurrency(abono.intereses,loan.moneda),xlsxCurrency(abono.cargos,loan.moneda),xlsxCurrency(abono.montoPagado,loan.moneda),xlsxText(bancoActivo(abono)?'Registrado':'Anulado'),xlsxText(abono.referencia),xlsxText(abono.cuentaBancoNombre||abono.cuentaBancoId),xlsxText(abono.motivoAnulacion||abono.aplicaciones.map((item)=>{const calendar=bancoCalendarios(loan).find(c=>c.id===item.calendarioId);return `v${calendar?.version||'?'} / cuota ${calendar?.cuotas.find(c=>c.id===item.cuotaId)?.numero||'?'}`;}).join(', ')||abono.observacion)]);
+    for(const loan of f.registrosPrestamos)for(const abono of bancoAbonos(loan))rows.push([xlsxDate(abono.fechaPago),xlsxText(loan.referencia),xlsxText({cuota:'Cuota',anticipo_cuotas:'Anticipo cuotas',anticipo_capital:'Anticipo capital',cancelacion:'Liquidación'}[abono.tipo]||abono.tipo),xlsxText(loan.moneda),xlsxCurrency(abono.capital,loan.moneda),xlsxCurrency(abono.intereses,loan.moneda),xlsxCurrency(abono.cargos,loan.moneda),xlsxCurrency(abono.montoPagado,loan.moneda),xlsxText(bancoActivo(abono)?'Registrado':'Anulado'),xlsxText(abono.referencia),xlsxText(abono.cuentaBancoNombre||abono.cuentaBancoId),xlsxText((abono.fondosOrigen ? ({propios:'Propios',financiero:'Financiero'}[abono.fondosOrigen]||abono.fondosOrigen)+' · ' : '')+(abono.motivoAnulacion||abono.aplicaciones.map((item)=>{const calendar=bancoCalendarios(loan).find(c=>c.id===item.calendarioId);return `v${calendar?.version||'?'} / cuota ${calendar?.cuotas.find(c=>c.id===item.cuotaId)?.numero||'?'}`;}).join(', ')||abono.observacion))]);
     const cols=[42,24,24,22,18,18,18,18,18,24,24,32],rowHeights={};
     rows.forEach((row,index)=>{const lines=Math.max(1,...row.map((cell,col)=>cell.type==='string'?Math.ceil(String(cell.value||'').length/Math.max(10,cols[col]||18)):1));rowHeights[index+1]=index===0?28:row.some(cell=>cell.style==='header')?36:Math.max(20,Math.min(120,lines*15+6));});
     return {name:'Financiero',rows,cols,rowHeights,hideGridlines:true};
@@ -26768,6 +27512,7 @@ Notas importantes:
     return normalizeLogisticaGastoVentaRecord({
       ...(isPlainObject(existingGasto) ? existingGasto : {}),
       monto: Number.isNaN(monto) ? 0 : monto,
+      fondosOrigen: cleanText(formData.get('logisticaGastoFondosOrigen')),
       metodoPagoId: metodo?.id || '',
       metodoPagoNombre: metodo?.nombre || '',
       cuentaBancoId: requiredBankType ? (cuenta?.id || '') : '',
@@ -26816,6 +27561,7 @@ Notas importantes:
             selectName: 'logisticaGastoBancoCuentaId'
           })}
         </div>
+        <label class="form-field"><span>Origen de fondos del gasto de envío</span><select name="logisticaGastoFondosOrigen"><option value="">Elegir origen cuando haya un gasto</option><option value="propios" ${normalized.fondosOrigen === 'propios' ? 'selected' : ''}>Recursos propios</option><option value="financiero" ${normalized.fondosOrigen === 'financiero' ? 'selected' : ''}>Fondos de Financiero de esta cuenta</option></select></label>
         <label class="form-field">
           <span>Observación</span>
           <textarea name="logisticaGastoObservacion" rows="2" placeholder="Observación del gasto">${escapeHtml(normalized.observacion)}</textarea>
@@ -29062,7 +29808,8 @@ Notas importantes:
     if (!record.metodoPagoId || !getCatalogRecords('metodosPago').some((item) => item.id === record.metodoPagoId && (item.activo || existingRecord?.metodoPagoId === item.id))) return 'Selecciona un método de pago válido.';
     const bankError = validateBankForPaymentMethod(record, existingRecord, true);
     if (bankError) return bankError;
-    return '';
+    const cobros = (appData.cobros || []).filter((item) => item.id !== record.id);
+    return validatePropiosMulticuentaConsumidos({ ...appData, cobros: [...cobros, record] });
   }
 
   function saveCobroRecord(form) {
@@ -29213,6 +29960,8 @@ Notas importantes:
 
     const timestamp = nowIso();
     const previousCobros = Array.isArray(appData.cobros) ? appData.cobros : [];
+    const propiosError = validatePropiosMulticuentaConsumidos({ ...appData, cobros: (appData.cobros || []).map((record) => record.id === normalizedCobro.id ? { ...record, activo: false } : record) });
+    if (propiosError) { notifyAction(cobrosState, propiosError, 'error'); renderRoute(); return; }
     appData.cobros = previousCobros.map((record) => cleanText(record.id) === normalizedCobro.id
       ? normalizeCobroRecord({ ...record, activo: false, estado: 'Anulado', updatedAt: timestamp })
       : record);
@@ -29293,6 +30042,8 @@ Notas importantes:
     }
     if (!warnIfClosedPeriod(cobro.fechaCobro, 'Anular este cobro')) return;
 
+    const propiosError = validatePropiosMulticuentaConsumidos({ ...appData, cobros: (appData.cobros || []).map((record) => record.id === cobroId ? { ...record, activo: false } : record) });
+    if (propiosError) { notifyAction(cobrosState, propiosError, 'error'); renderRoute(); return; }
     appData.cobros = cobros.map((record) => record.id === cobroId
       ? normalizeCobroRecord({ ...record, activo: false, estado: 'Anulado', updatedAt: nowIso() })
       : record);
@@ -29829,7 +30580,7 @@ Notas importantes:
             <small class="compact-note bank-empty-message${requiredBankType && !hasMatchingBanks ? '' : ' is-hidden'}" data-contado-bank-empty-message>${escapeHtml(getBankEmptyMessage(requiredBankType))}</small>
           </label>
         </div>
-        ${renderOrigenFondos(source?.financiamientoContado || (source?.id ? (findAutoPagoCompraContado(source.id, appData.pagosProveedores, true)?.financiamiento || { origen: 'sin_clasificar' }) : null), findAutoPagoCompraContado(source?.id, appData.pagosProveedores, true)?.id || '')}
+        ${renderOrigenFondos(source?.financiamientoContado || (source?.id ? (findAutoPagoCompraContado(source.id, appData.pagosProveedores, true)?.financiamiento || { origen: 'sin_clasificar' }) : null), findAutoPagoCompraContado(source?.id, appData.pagosProveedores, true)?.id || '', false, 'pagosProveedores', false)}
         <label class="form-field">
           <span>Nota de pago de contado</span>
           <textarea name="observacionPagoContado" rows="2" placeholder="Observación opcional para el pago automático">${escapeHtml(selectedObservation)}</textarea>
@@ -32219,6 +32970,10 @@ Notas importantes:
           <option value="Pagado" ${selectedStatus === 'Pagado' ? 'selected' : ''}>Pagado</option>
         </select>
       </label>
+      <div class="form-grid" data-casa-payment-details hidden>
+        <label class="form-field"><span>Fecha real de pago del crédito</span><input type="date" name="fechaPago" value="${escapeHtml(record?.fechaPago || '')}" disabled></label>
+        <label class="form-field"><span>Método de salida al pagar</span><select name="metodoPagoSalidaId" disabled><option value="">Seleccionar método de salida</option>${getOutgoingPaymentMethods(record?.metodoPagoSalidaId).filter((method) => getBankTypeForPaymentMethod(method.id) && !isCasaCreditPaymentMethod(method.id)).map((method) => `<option value="${escapeHtml(method.id)}" ${record?.metodoPagoSalidaId === method.id ? 'selected' : ''}>${escapeHtml(method.nombre)}</option>`).join('')}</select></label>
+      </div>
     `;
   }
 
@@ -32241,9 +32996,18 @@ Notas importantes:
       } else {
         stateSelect.value = '';
       }
+      const multi = form.querySelector('[data-funding-origin]')?.value === 'multicuenta';
+      const paid = isCredit && stateSelect.value === 'Pagado' && multi;
+      const details = form.querySelector('[data-casa-payment-details]');
+      if (details) {
+        details.hidden = !paid;
+        details.querySelectorAll('input, select').forEach((input) => { input.disabled = baseDisabled || !paid; input.required = paid; });
+      }
     };
 
     methodSelect.addEventListener('change', sync);
+    stateSelect.addEventListener('change', sync);
+    form.addEventListener('ksa-funding-mode-change', sync);
     sync();
   }
 
@@ -32397,6 +33161,15 @@ Notas importantes:
       if (!current) throw new Error('Gasto Casa no encontrado.');
       const normalizedCurrent = normalizeCasaGastoRecord(current);
       if (!isCasaCreditPaymentMethod(normalizedCurrent.metodoPagoId || normalizedCurrent.metodoPagoNombre)) throw new Error('El gasto no es crédito Casa.');
+      if (nextStatus === 'Pagado' || isFondosMulticuenta(normalizedCurrent.financiamiento)) {
+        if (!requireRolePermission('registerOperations', casaState)) return;
+        casaState.editingId = safeId;
+        casaState.pendientesOpen = false;
+        casaState.message = 'Revisa el estado del crédito en el formulario. Para pagar desde varias cuentas, selecciona Mixto e indica la fecha real, el método de salida y las cuentas.';
+        casaState.messageType = 'success';
+        renderRoute({ preserveScroll: true });
+        return;
+      }
 
       const updated = normalizeCasaGastoRecord({
         ...normalizedCurrent,
@@ -32783,6 +33556,8 @@ Notas importantes:
       metodoPagoId: metodo?.id || '',
       metodoPagoNombre: metodo?.nombre || '',
       estadoCreditoCasa,
+      fechaPago: estadoCreditoCasa === 'Pagado' ? toDateInputValue(formData.get('fechaPago') || existingRecord?.fechaPago || '') : '',
+      metodoPagoSalidaId: estadoCreditoCasa === 'Pagado' ? cleanText(formData.get('metodoPagoSalidaId') || existingRecord?.metodoPagoSalidaId || '') : '',
       cuentaBancoId: requiredBankType ? (cuenta?.id || '') : '',
       cuentaBancoNombre: requiredBankType ? (cuenta?.nombre || '') : '',
       cuentaBancoTipo: requiredBankType || '',
@@ -32801,6 +33576,10 @@ Notas importantes:
     if (Number.isNaN(parseMoney(record.monto)) || record.monto <= 0) return 'El monto debe ser mayor que cero.';
     if (!record.metodoPagoId || !getOutgoingPaymentMethods(existingRecord?.metodoPagoId).some((item) => item.id === record.metodoPagoId)) return 'Selecciona un método de pago activo.';
     if (isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre) && !['Pendiente', 'Pagado'].includes(record.estadoCreditoCasa)) return 'Selecciona un estado válido para el crédito Casa.';
+    if (isFondosMulticuenta(record.financiamiento) && record.estadoCreditoCasa === 'Pagado') {
+      if (!bancoFechaValida(record.fechaPago) || record.fechaPago < record.fecha || record.fechaPago > todayInputValue()) return 'Indica la fecha real de pago del crédito, desde la fecha del gasto hasta hoy.';
+      if (!getOutgoingPaymentMethods(existingRecord?.metodoPagoSalidaId).some((method) => method.id === record.metodoPagoSalidaId && !isCasaCreditPaymentMethod(method.id))) return 'Selecciona el método bancario real usado para pagar el crédito.';
+    }
     if (record.financiamiento && !isFondosCompartidos(record.financiamiento) && ['prestamo', 'mixto'].includes(record.financiamiento.origen)) return 'En este módulo selecciona Préstamos e Ingresos para utilizar fondos de Financiero.';
     const bankError = validateBankForPaymentMethod(record, existingRecord);
     if (bankError) return bankError;
