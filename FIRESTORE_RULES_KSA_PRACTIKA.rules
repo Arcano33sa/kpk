@@ -107,31 +107,9 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Una vez iniciado el control, las versiones anteriores deben actualizarse antes de escribir.
-      function compatibleFondosCommit(collection) {
-        let control = /databases/$(database)/documents/workspaces/$(workspaceId)/metadata/fondosCuentasControl;
-        return !(collection in ['catalogos', 'cobros', 'pagosProveedores', 'gastos', 'casaGastos', 'prestamosFinancieros'])
-          || !exists(control)
-          || (getAfter(control).data.version == 1
-            && getAfter(control).data.revision == get(control).data.revision + 1);
-      }
-
-      function validFondosProtocol() {
-        let control = /databases/$(database)/documents/workspaces/$(workspaceId)/metadata/fondosCuentasControl;
-        return request.path != control
-          || (request.resource.data.keys().hasOnly(['version', 'revision'])
-            && request.resource.data.version == 1
-            && request.resource.data.revision is int
-            && request.resource.data.revision >= 1
-            && ((!exists(control) && request.resource.data.revision == 1)
-              || (exists(control) && get(control).data.version == 1
-                && request.resource.data.revision == get(control).data.revision + 1)));
-      }
-
       match /{collection}/{document=**} {
         allow read: if isInitialAdmin() || isWorkspaceUser(workspaceId);
-        allow create, update: if collection != 'ingresosFinancieros' && (isInitialAdmin() || isWorkspaceUser(workspaceId))
-          && compatibleFondosCommit(collection) && validFondosProtocol();
+        allow create, update: if collection != 'ingresosFinancieros' && (isInitialAdmin() || isWorkspaceUser(workspaceId));
         allow delete: if false;
       }
     }

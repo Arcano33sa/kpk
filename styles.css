@@ -14588,9 +14588,6 @@ body .form-field > :is(input, select, textarea) {
 .funding-fields { min-width: 0; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .funding-fields legend { font-weight: 700; padding: 0 6px; }
 .funding-fields [hidden] { display: none !important; }
-.funding-account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
-.funding-account-row > label { min-width: 0; overflow-wrap: anywhere; }
-.funding-account-row > .record-actions { flex-shrink: 0; }
 .funding-applications { padding-left: 20px; overflow-wrap: anywhere; }
 .funding-applications li { margin: 8px 0; }
 
