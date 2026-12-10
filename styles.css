@@ -233,6 +233,15 @@ button {
   gap: 8px;
 }
 
+.work-period-pending-summary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .work-period-panel .work-period-save,
 .work-period-panel .work-period-refresh {
   min-height: 44px;

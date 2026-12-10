@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.207-aviso-salida-pendientes';
+  const APP_VERSION = '0.18.208-indicador-pendientes';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -4188,11 +4188,39 @@ Notas importantes:
       || record.deletedInCloud === true;
   }
 
+  function getSessionChangeSummaryText() {
+    const pending = getPendingSessionChanges();
+    if (!pending.length) return 'Sin pendientes';
+    const labels = {
+      'Ventas / OC': 'Ventas',
+      'Proveedores / Compras': 'Compras',
+      'Pagos a proveedores': 'Pagos',
+      'Notas / pendientes': 'Notas',
+      'Notas Pendientes Operativos': 'Pend. operativos',
+      'Notas Préstamos': 'Prést. notas',
+      'Cierres Mensuales': 'Cierres',
+      'Exportaciones Excel': 'Excel',
+      'Tipos de cambio': 'T. cambio',
+      Bdatos: 'BD'
+    };
+    const groups = new Map();
+    pending.forEach((change) => {
+      const moduleName = cleanText(change.module) || 'Otros';
+      const label = labels[moduleName] || moduleName;
+      groups.set(label, (groups.get(label) || 0) + 1);
+    });
+    const detail = Array.from(groups, ([label, count]) => `${label} ${count}`).join(' · ');
+    return `Pendientes: ${pending.length} · ${detail}`;
+  }
+
   function updateSessionChangeQueueDom() {
     const count = getSessionChangePendingCount();
     if (typeof document === 'undefined') return;
     document.querySelectorAll('[data-session-change-count]').forEach((node) => {
       node.textContent = String(count);
+    });
+    document.querySelectorAll('[data-session-change-summary]').forEach((node) => {
+      node.textContent = getSessionChangeSummaryText();
     });
   }
 
@@ -14254,6 +14282,7 @@ Notas importantes:
         <button type="button" class="card-action work-period-refresh" data-cloud-refresh ${canRefreshData ? '' : 'disabled'}>Actualizar datos</button>
       </div>
     `;
+    const pendingSummaryHtml = `<small class="work-period-pending-summary" data-session-change-summary>${escapeHtml(getSessionChangeSummaryText())}</small>`;
 
     if (!periods.length || !active) {
       periodWorkbar.innerHTML = `
@@ -14264,6 +14293,7 @@ Notas importantes:
             <strong>No hay períodos disponibles para trabajar.</strong>
             <small>Los períodos cerrados desde Excel / Cierre quedan solo para histórico o consulta.</small>
           </div>
+          ${pendingSummaryHtml}
         </section>
       `;
     } else {
@@ -14280,6 +14310,7 @@ Notas importantes:
             ${periods.map((item) => `<option value="${escapeHtml(item.periodo)}" ${item.periodo === active.periodo ? 'selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}
           </select>
         </label>
+        ${pendingSummaryHtml}
       </section>
     `;
     }
