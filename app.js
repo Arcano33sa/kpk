@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.208-indicador-pendientes';
+  const APP_VERSION = '0.18.212-verificacion-tarjetas-e4';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -5828,12 +5828,12 @@ Notas importantes:
     const activo = typeof raw.activo === 'boolean' ? raw.activo : raw.estado !== 'Eliminado';
     const metodoPagoId = cleanText(raw.metodoPagoId);
     const metodoPagoNombre = cleanText(raw.metodoPagoNombre || raw.metodoPago || raw.metodo);
-    const isCredit = isCasaCreditPaymentMethod(metodoPagoId || metodoPagoNombre);
+    const isCredit = raw.creditoCasaVersion === 1 || isCasaCreditPaymentMethod(metodoPagoId || metodoPagoNombre);
     return {
       ...fondosControlFields(raw),
       ...(raw.financiamiento ? { financiamiento: normalizeFinanciamientoPago(raw.financiamiento) } : {}),
       ...(raw.creditoCasaVersion === 1 ? { fondosControlado: true, creditoCasaVersion: 1, abonosCreditoCasa: Array.isArray(raw.abonosCreditoCasa) ? raw.abonosCreditoCasa.map((item) => ({ ...item })) : raw.abonosCreditoCasa } : {}),
-      ...(cleanText(raw._casaAbonoOrigenId) ? { _casaAbonoOrigenId: cleanText(raw._casaAbonoOrigenId) } : {}),
+      ...(cleanText(raw._casaAbonoOrigenId) ? { _casaAbonoOrigenId: cleanText(raw._casaAbonoOrigenId), ...(raw.principalAbonoCasa !== undefined ? { principalAbonoCasa: raw.principalAbonoCasa, interesesAbonoCasa: raw.interesesAbonoCasa } : {}) } : {}),
       id: raw.id || generateId('casaGasto'),
       fecha: toDateInputValue(raw.fecha || raw.fechaGasto || '') || todayInputValue(),
       categoriaCasaId: cleanText(raw.categoriaCasaId || raw.categoriaId || raw.tipoCasaId),
@@ -5842,11 +5842,11 @@ Notas importantes:
       monto: Number.isNaN(monto) ? 0 : monto,
       metodoPagoId,
       metodoPagoNombre,
-      estadoCreditoCasa: isCredit ? (normalizeCasaCreditStatus(raw.estadoCreditoCasa || raw.casaCreditoEstado || raw.estadoCredito || raw.estadoCasaCredito, 'Pendiente') || 'Pendiente') : '',
+      estadoCreditoCasa: isCredit ? (normalizeCasaCreditStatus(raw.estadoCreditoCasa || raw.casaCreditoEstado || raw.estadoCredito || raw.estadoCasaCredito, 'Pendiente') || 'Pendiente') : normalizeCasaCreditStatus(raw.estadoCreditoCasa, ''),
       cuentaBancoId: cleanText(raw.cuentaBancoId),
       cuentaBancoNombre: cleanText(raw.cuentaBancoNombre || raw.cuentaBanco || raw.banco || raw.cuenta),
       cuentaBancoTipo: normalizeBankType(raw.cuentaBancoTipo || raw.bancoTipo || raw.tipoBanco || raw.bankType || raw.tipoCuentaBanco),
-      ...(isCredit && cleanText(raw.cuentaBancoId) ? {} : repartoSimpleBankFields(raw.financiamiento)),
+      ...((isCredit || getBankTypeForPaymentMethod(metodoPagoId || metodoPagoNombre) === 'Tarjeta') && cleanText(raw.cuentaBancoId) ? {} : repartoSimpleBankFields(raw.financiamiento)),
       observacion: cleanText(raw.observacion),
       estado: activo ? 'Registrado' : 'Eliminado',
       activo,
@@ -8533,7 +8533,7 @@ Notas importantes:
           if (collection === 'casaGastos' && !recovered) { const error = validateCasaCreditLedger(payload, previous); if (error) throw new Error(error); }
           if (!recovered && previous?.activo === false && payload.activo !== false && ['gastos', 'casaGastos'].includes(collection)) throw new Error('No se puede reactivar una operación anulada.');
           if (payload.activo === false && !canCurrentRole('annulMovements')) throw new Error('Solo Administrador puede anular operaciones con fondos.');
-          const creditAbonoOnly = collection === 'casaGastos' && previous && payload.creditoCasaVersion === 1 && previous.estadoCreditoCasa === 'Pendiente' && ['monto', 'fecha', 'cuentaBancoId', 'categoriaCasaId', 'metodoPagoId', 'activo'].every((key) => previous[key] === payload[key]) && bankConsolidationSignature(casaCreditoAbonos(previous)) !== bankConsolidationSignature(casaCreditoAbonos(payload));
+          const creditAbonoOnly = collection === 'casaGastos' && isCasaCreditAbonoOnlyChange(payload, previous);
           if (creditAbonoOnly && !canCurrentRole('annulMovements') && casaCreditoAbonos(previous).some((item) => item.activo && casaCreditoAbonos(payload).find((next) => next.id === item.id)?.activo === false)) throw new Error('Solo Administrador puede anular abonos Casa.');
           if (!recovered && !creditAbonoOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
           operations.push({ entry, collection, previous, payload, token, recovered });
@@ -10298,7 +10298,7 @@ Notas importantes:
       'financiamiento', 'filters', 'range', 'periodLabel', 'excelConsultaMode', 'excelCierreMode', 'corteOficialAt',
       'ventasPeriodo', 'comprasPeriodo', 'cobrosPeriodo', 'pagosPeriodo', 'gastosPeriodo',
       'ventasExport', 'comprasExport', 'gastosExport',
-      'casaGastosPeriodo', 'casaGastosExport', 'casaCategoryTotals', 'casaResumen',
+      'casaGastosPeriodo', 'casaGastosExport', 'casaCategoryTotals', 'casaResumen', 'casaTarjetas',
       'cobrosDocumentoPeriodo', 'pagosDocumentoPeriodo', 'cobrosFlujoPeriodo', 'pagosFlujoPeriodo',
       'totalSubtotalVentas', 'totalDescuentosVentas', 'totalVendidoOriginal', 'totalAjustesClientes',
       'totalVendido', 'ventaNetaAjustada', 'totalCobradoClientes', 'totalCobradoAplicadoDocumento', 'totalCobradoAplicadoOC',
@@ -13280,6 +13280,25 @@ Notas importantes:
     const methodName = cleanText(method?.nombre || value);
     const key = normalizeKeyForCompare(methodName);
     return Boolean(key && (key.includes('credito') || key.includes('credit')));
+  }
+
+  function isCasaCreditRecord(record, data = appData) {
+    if (!record || record._casaAbonoOrigenId) return false;
+    if (record.creditoCasaVersion === 1 || isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre)) return true;
+    const banks = data?.cuentasBancos || [];
+    const id = getCanonicalBankId(record.cuentaBancoId, banks);
+    return banks.some((bank) => bank.id === id && bank.tipoFondos === 'Crédito');
+  }
+
+  function casaCreditNeedsFundingReview(record) {
+    if (record.creditoCasaVersion === 1 || isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre)) return false;
+    const funding = record.financiamiento;
+    return Boolean(getFondosPartes(funding).length || funding?.montoFinanciero || funding?.montoPrestamo
+      || (funding?.propios || []).some((part) => part.monto > 0 && part.cuentaBancoId !== record.cuentaBancoId));
+  }
+
+  function isCasaCreditForm(form, fields = new FormData(form)) {
+    return isCasaCreditRecord({ metodoPagoId: fields.get('metodoPagoId'), cuentaBancoId: fields.get('creditoCuentaBancoId') });
   }
 
   function normalizeCasaCreditStatus(value, fallback = '') {
@@ -20696,7 +20715,7 @@ Notas importantes:
   function readRepartoSimpleForm(form, total, existing = null) {
     const block = form.querySelector('[data-funding-simple]'), fields = new FormData(form);
     if (!existing) { try { existing = JSON.parse(block.dataset.fundingOriginal || 'null'); } catch (_) {} }
-    if (form.matches('[data-casa-form]') && isCasaCreditPaymentMethod(fields.get('metodoPagoId')) && normalizeCasaCreditStatus(fields.get('estadoCreditoCasa'), 'Pendiente') === 'Pendiente') return { repartoSimple: 1, origen: 'propios', prestamoId: '', montoPrestamo: 0, moneda: 'NIO', propios: [] };
+    if (form.matches('[data-casa-form]') && isCasaCreditForm(form, fields) && normalizeCasaCreditStatus(fields.get('estadoCreditoCasa'), 'Pendiente') === 'Pendiente') return { repartoSimple: 1, origen: 'propios', prestamoId: '', montoPrestamo: 0, moneda: 'NIO', propios: [] };
     const rows = Array.from(block.querySelectorAll('[data-own-row]')).map((row) => ({ cuentaBancoId: row.querySelector('[name="fondosPropiosCuenta"]').value, modo: row.querySelector('[name="fondosPropiosModo"]').value, monto: row.querySelector('[name="fondosPropiosMonto"]').value }));
     return buildRepartoSimple(total, cleanText(fields.get('fechaPago') || fields.get('fechaCompra') || fields.get('fecha')), cleanText(fields.get('fondosFinancieroCuenta')), rows, block.dataset.fundingOperationKey, existing);
   }
@@ -20705,7 +20724,7 @@ Notas importantes:
     const form = block.closest('form'), container = block.querySelector('[data-own-rows]');
     const sync = () => {
       const fields = new FormData(form), total = getFondosFormMonto(form, fields);
-      const pending = form.matches('[data-casa-form]') && isCasaCreditPaymentMethod(fields.get('metodoPagoId')) && normalizeCasaCreditStatus(fields.get('estadoCreditoCasa'), 'Pendiente') === 'Pendiente';
+      const pending = form.matches('[data-casa-form]') && isCasaCreditForm(form, fields) && normalizeCasaCreditStatus(fields.get('estadoCreditoCasa'), 'Pendiente') === 'Pendiente';
       block.querySelector('[name="fondosFinancieroCuenta"]').disabled = pending;
       const plan = readRepartoSimpleForm(form, total);
       const rest = roundMoney(total - (plan.montoFinanciero || 0));
@@ -23352,6 +23371,7 @@ Notas importantes:
       ventasExport: ventasPeriodo,
       comprasExport: comprasPeriodo,
       gastosExport: gastosPeriodo,
+      ...(appData.excelFinanceLegacy ? {} : { casaTarjetas: buildCasaCreditReport(appData, { range }) }),
       casaGastosPeriodo,
       casaGastosExport: casaGastosPeriodo,
       casaCategoryTotals,
@@ -32672,6 +32692,7 @@ Notas importantes:
           </div>
         </form>
 
+        ${renderCasaCreditReport(buildCasaCreditReport(appData, { month: casaState.month, year: casaState.year, categoriaCasaId: casaState.categoriaCasaId }))}
         ${renderCasaCreditAccounts()}
         <div class="casa-layout">
           <article class="panel-card casa-form-card">
@@ -32783,19 +32804,101 @@ Notas importantes:
     return Array.isArray(record?.abonosCreditoCasa) ? record.abonosCreditoCasa : [];
   }
 
+  function casaCreditoAbonoPrincipal(abono) {
+    // Los abonos anteriores al desglose aplicaban todo el monto al principal.
+    return Object.prototype.hasOwnProperty.call(abono, 'principal') ? abono.principal : abono.monto;
+  }
+
+  function casaCreditoAbonoIntereses(abono) {
+    return Object.prototype.hasOwnProperty.call(abono, 'intereses') ? abono.intereses : 0;
+  }
+
+  function readCasaCreditPaymentAmounts(fields) {
+    const principal = Number(cleanText(fields.get('principal')) || 0);
+    const intereses = Number(cleanText(fields.get('intereses')) || 0);
+    return { principal, intereses, monto: roundMoney(principal + intereses) };
+  }
+
+  function bindCasaCreditAbonoForm(form) {
+    const total = form.querySelector('[data-casa-credit-total]');
+    const sync = () => {
+      const amounts = readCasaCreditPaymentAmounts(new FormData(form));
+      total.value = Number.isFinite(amounts.principal) && Number.isFinite(amounts.intereses) ? amounts.monto.toFixed(2) : '';
+    };
+    form.addEventListener('input', sync);
+    form.addEventListener('change', sync);
+    form.addEventListener('submit', (event) => { event.preventDefault(); saveCasaCreditAbono(form); });
+    sync();
+  }
+
+  function buildCasaCreditReport(data = appData, options = {}) {
+    const cutoff = data.excelFinanceCutoffAt || '';
+    const to = [options.range?.to, cutoff ? formatDateInput(new Date(cutoff)) : ''].filter(Boolean).sort()[0] || '';
+    const banks = data.cuentasBancos || [];
+    const bankName = (id, fallback) => banks.find((bank) => bank.id === getCanonicalBankId(id, banks))?.nombre || fallback || 'Sin cuenta asignada';
+    const deudas = [], pagos = [];
+    const inPeriod = (fecha) => isDateInResumenRange(fecha, options.range)
+      && (!options.month || fecha.slice(5, 7) === options.month)
+      && (!options.year || fecha.slice(0, 4) === String(options.year));
+    for (const record of data.casaGastos || []) {
+      if (record.activo === false || !isCasaCreditRecord(record, data) || (options.categoriaCasaId && record.categoriaCasaId !== options.categoriaCasaId)
+        || (to && record.fecha > to) || (cutoff && !isExcelFinanceRecordAtCutoff(record, cutoff))) continue;
+      if (record.creditoCasaVersion !== 1 && record.estadoCreditoCasa === 'Pagado') continue;
+      const cuentaNombre = bankName(record.cuentaBancoId, record.cuentaBancoNombre);
+      let principalAcumulado = 0;
+      for (const abono of casaCreditoAbonos(record)) {
+        if ((to && abono.fecha > to) || (cutoff && !isExcelFinanceRecordAtCutoff(abono, cutoff))) continue;
+        const activo = abono.activo !== false || Boolean(cutoff && abono.anuladoAt && Date.parse(abono.anuladoAt) > Date.parse(cutoff));
+        const principal = casaCreditoAbonoPrincipal(abono), intereses = casaCreditoAbonoIntereses(abono);
+        if (activo) principalAcumulado = roundMoney(principalAcumulado + principal);
+        if (inPeriod(abono.fecha)) pagos.push({ gastoId: record.id, abonoId: abono.id, fecha: abono.fecha,
+          descripcion: record.descripcion || record.categoriaCasaNombre || record.id, categoriaCasaId: record.categoriaCasaId,
+          cuentaCreditoId: record.cuentaBancoId, cuentaCreditoNombre: cuentaNombre,
+          cuentaOrigenId: abono.cuentaBancoId, cuentaOrigenNombre: bankName(abono.cuentaBancoId, abono.cuentaBancoNombre),
+          principal, intereses, totalPagado: abono.monto, activo, observacion: abono.observacion || '', motivoAnulacion: activo ? '' : abono.motivoAnulacion || '' });
+      }
+      deudas.push({ gastoId: record.id, fecha: record.fecha, descripcion: record.descripcion || record.categoriaCasaNombre || record.id,
+        cuentaCreditoId: record.cuentaBancoId, cuentaCreditoNombre: cuentaNombre, montoOriginal: record.monto,
+        principalAbonado: principalAcumulado, principalPendiente: roundMoney(record.monto - principalAcumulado),
+        requiereRevision: casaCreditNeedsFundingReview(record) });
+    }
+    const activos = pagos.filter((pago) => pago.activo);
+    return { version: 1, saldoHasta: to, deudas, pagos: pagos.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.abonoId.localeCompare(b.abonoId)),
+      principalPendiente: sumMoney(deudas, (item) => item.principalPendiente),
+      principalAbonado: sumMoney(activos, (item) => item.principal), interesesPagados: sumMoney(activos, (item) => item.intereses),
+      totalPagado: sumMoney(activos, (item) => item.totalPagado) };
+  }
+
+  function renderCasaCreditReport(report) {
+    const metrics = [['Principal pendiente actual', report.principalPendiente], ['Principal abonado en filtro', report.principalAbonado],
+      ['Intereses pagados en filtro', report.interesesPagados], ['Total pagado en filtro', report.totalPagado]];
+    return `<article class="panel-card"><h2>Resumen de tarjetas Casa</h2><div class="metric-grid">${metrics.map(([label, value]) => `<article class="metric-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(formatMoney(value))}</strong></article>`).join('')}</div><p class="compact-note">Pagos según el mes, año y categoría seleccionados, por fecha del abono. El principal pendiente incluye todos los períodos de la categoría seleccionada. El total pagado incluye intereses y ya está incluido en los gastos pagados de Casa; no se suma otra vez ni reduce la utilidad productiva.</p>${report.deudas.some((item) => item.requiereRevision) ? '<p class="notice">Hay gastos que requieren revisar sus fondos anteriores antes de registrar abonos.</p>' : ''}</article>`;
+  }
+
+  function isCasaCreditAbonoOnlyChange(payload, previous) {
+    if (!previous || payload.creditoCasaVersion !== 1 || payload.estadoCreditoCasa !== 'Pendiente'
+      || previous.estadoCreditoCasa === 'Pagado' || !isCasaCreditRecord(previous) || casaCreditNeedsFundingReview(previous)) return false;
+    return ['id', 'monto', 'fecha', 'cuentaBancoId', 'categoriaCasaId', 'metodoPagoId', 'activo'].every((key) => previous[key] === payload[key])
+      && bankConsolidationSignature(casaCreditoAbonos(previous)) !== bankConsolidationSignature(casaCreditoAbonos(payload));
+  }
+
   function casaCreditoSaldo(record) {
     if (record.activo === false) return 0;
-    if (record.creditoCasaVersion !== 1) return record.estadoCreditoCasa === 'Pendiente' ? roundMoney(record.monto) : 0;
-    return roundMoney(record.monto - sumMoney(casaCreditoAbonos(record).filter((item) => item.activo !== false), (item) => item.monto));
+    if (record.creditoCasaVersion !== 1) return isCasaCreditoPendiente(record) ? roundMoney(record.monto) : 0;
+    return roundMoney(record.monto - sumMoney(casaCreditoAbonos(record).filter((item) => item.activo !== false), casaCreditoAbonoPrincipal));
   }
 
   function getCasaCashRecords(data = appData) {
     const cutoff = data.excelFinanceCutoffAt;
     return (data.casaGastos || []).flatMap((record) => {
-      if (record.creditoCasaVersion !== 1) return [record];
+      if (record.creditoCasaVersion !== 1) {
+        // Conservar el tratamiento original de cortes y fondos pendientes de revisión.
+        if (!cutoff && isCasaCreditRecord(record, data) && record.estadoCreditoCasa !== 'Pagado' && !casaCreditNeedsFundingReview(record)) return [];
+        return [record];
+      }
       return casaCreditoAbonos(record).filter((abono) => !cutoff || (isExcelFinanceRecordAtCutoff(abono, cutoff) && abono.fecha <= formatDateInput(new Date(cutoff)))).map((abono) => {
-        const activo = record.activo !== false && (abono.activo !== false || (cutoff && abono.anuladoAt && Date.parse(abono.anuladoAt) > Date.parse(cutoff)));
-        return { _casaAbonoOrigenId: record.id, id: `${record.id}:abono:${abono.id}`, fecha: abono.fecha, monto: abono.monto,
+        const activo = record.activo !== false && (abono.activo !== false || Boolean(cutoff && abono.anuladoAt && Date.parse(abono.anuladoAt) > Date.parse(cutoff)));
+        return { _casaAbonoOrigenId: record.id, principalAbonoCasa: casaCreditoAbonoPrincipal(abono), interesesAbonoCasa: casaCreditoAbonoIntereses(abono), id: `${record.id}:abono:${abono.id}`, fecha: abono.fecha, monto: abono.monto,
           categoriaCasaId: record.categoriaCasaId, categoriaCasaNombre: record.categoriaCasaNombre,
           descripcion: `Abono tarjeta · ${record.descripcion || record.id}`, metodoPagoId: '', metodoPagoNombre: 'Transferencia',
           cuentaBancoId: abono.cuentaBancoId, cuentaBancoNombre: abono.cuentaBancoNombre, cuentaBancoTipo: 'Transferencia',
@@ -32811,7 +32914,7 @@ Notas importantes:
   function validateCasaCreditLedger(record, previous = null, data = appData) {
     const abonos = casaCreditoAbonos(record), old = casaCreditoAbonos(previous);
     if (record.creditoCasaVersion !== 1) return old.length || previous?.creditoCasaVersion === 1 ? 'No se puede quitar el control de abonos del crédito Casa.' : '';
-    if (!isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre) || record.estadoCreditoCasa !== 'Pendiente' || !cleanText(record.cuentaBancoId)) return 'El crédito con abonos debe conservar su cuenta y estado controlado.';
+    if (!isCasaCreditRecord({ metodoPagoId: record.metodoPagoId, metodoPagoNombre: record.metodoPagoNombre, cuentaBancoId: record.cuentaBancoId }, data) || record.estadoCreditoCasa !== 'Pendiente' || !cleanText(record.cuentaBancoId)) return 'El crédito con abonos debe conservar su cuenta y estado controlado.';
     if (!Array.isArray(record.abonosCreditoCasa)) return 'Falta el historial de abonos del crédito Casa.';
     if (previous && (old.length || abonos.length) && ['monto', 'fecha', 'cuentaBancoId', 'categoriaCasaId', 'metodoPagoId', 'activo'].some((key) => record[key] !== previous[key])) return 'Un crédito con historial de abonos conserva su monto, fecha, cuenta, categoría y estado activo.';
     if (abonos.length && record.activo === false) return 'No se puede anular un crédito con historial de abonos.';
@@ -32820,27 +32923,32 @@ Notas importantes:
       if (!item || !cleanText(item.id) || seen.has(item.id)) return 'Hay IDs inválidos o duplicados en los abonos Casa.';
       seen.add(item.id);
       if (!Number.isFinite(item.monto) || item.monto <= 0 || item.monto !== roundMoney(item.monto) || !bancoFechaValida(item.fecha) || item.fecha < record.fecha || !Number.isFinite(Date.parse(item.createdAt)) || typeof item.activo !== 'boolean') return 'Revisa el monto, la fecha y el estado de los abonos Casa.';
+      const principal = casaCreditoAbonoPrincipal(item), intereses = casaCreditoAbonoIntereses(item);
+      const hasBreakdown = Object.prototype.hasOwnProperty.call(item, 'principal') || Object.prototype.hasOwnProperty.call(item, 'intereses');
+      if (hasBreakdown && (!Object.prototype.hasOwnProperty.call(item, 'principal') || !Object.prototype.hasOwnProperty.call(item, 'intereses'))) return 'El abono debe conservar Principal e Intereses juntos.';
+      if (![principal, intereses, item.monto].every((value) => Number.isFinite(value) && value >= 0 && value === roundMoney(value) && Number.isSafeInteger(Math.round(value * 100))) || roundMoney(principal + intereses) !== item.monto) return 'Principal e Intereses deben ser montos no negativos con hasta dos decimales y sumar el Total pagado.';
       if (!(data.cuentasBancos || []).some((bank) => bank.id === item.cuentaBancoId)) return 'Un abono Casa refiere una cuenta de origen inexistente.';
       if (!item.activo && (!cleanText(item.motivoAnulacion) || !Number.isFinite(Date.parse(item.anuladoAt)))) return 'La anulación del abono debe conservar fecha y motivo.';
       const before = old.find((entry) => entry.id === item.id);
-      if (before && ['id', 'monto', 'fecha', 'cuentaBancoId', 'createdAt', 'observacion'].some((key) => item[key] !== before[key])) return 'Los abonos no se reescriben; anula el abono y registra otro.';
+      if (before && ['id', 'monto', 'principal', 'intereses', 'fecha', 'cuentaBancoId', 'createdAt', 'observacion'].some((key) => item[key] !== before[key])) return 'Los abonos no se reescriben; anula el abono y registra otro.';
       if (before?.activo === false && bankConsolidationSignature(item) !== bankConsolidationSignature(before)) return 'No se puede modificar ni reactivar un abono anulado.';
       if (previous && (!before || before.activo !== item.activo) && isWorkPeriodClosed(item.fecha.slice(0, 7))) return 'No se pueden registrar ni anular abonos en un período cerrado.';
     }
     if (old.some((item) => !seen.has(item.id))) return 'No se permite eliminar abonos del historial Casa.';
-    if (casaCreditoSaldo(record) < 0) return 'El abono supera el saldo pendiente del gasto.';
+    if (casaCreditoSaldo(record) < 0) return 'El principal del abono supera el saldo pendiente del gasto.';
     return '';
   }
 
   function renderCasaCreditAccounts() {
-    const records = (appData.casaGastos || []).filter((record) => record.activo !== false && isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre) && (record.estadoCreditoCasa === 'Pendiente' || record.creditoCasaVersion === 1));
+    const records = (appData.casaGastos || []).filter((record) => record.activo !== false && isCasaCreditRecord(record) && (record.estadoCreditoCasa !== 'Pagado' || record.creditoCasaVersion === 1));
     const groups = new Map();
     records.forEach((record) => { const id = record.cuentaBancoId || ''; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(record); });
     const sources = getActiveBankRecords().filter((bank) => bank.tipoFondos === 'Propios');
-    return `<article class="panel-card"><h2>Tarjetas · deuda y abonos</h2><p>Saldo de los créditos registrados en Casa, de todos los períodos, en C$. Cada abono se aplica a un gasto y reduce fondos propios una sola vez.</p>${!records.length ? '<p>Sin créditos pendientes ni historial de abonos.</p>' : [...groups].map(([id, items]) => `<details><summary>${escapeHtml(getBankAccountDisplayName(id, items[0].cuentaBancoNombre, 'Sin cuenta asignada'))} · Pendiente ${escapeHtml(formatMoney(sumMoney(items, casaCreditoSaldo)))}</summary>${items.map((record) => {
+    return `<article class="panel-card"><h2>Tarjetas · deuda y abonos</h2><p>Saldo de los créditos registrados en Casa, de todos los períodos, en C$. Cada abono se aplica a un gasto. Solo el principal reduce la deuda; Principal + Intereses es el total que sale de fondos propios.</p>${!records.length ? '<p>Sin créditos pendientes ni historial de abonos.</p>' : [...groups].map(([id, items]) => `<details><summary>${escapeHtml(getBankAccountDisplayName(id, items[0].cuentaBancoNombre, 'Sin cuenta asignada'))} · Pendiente ${escapeHtml(formatMoney(sumMoney(items, casaCreditoSaldo)))}</summary>${items.map((record) => {
       const saldo = casaCreditoSaldo(record), bank = getCatalogRecordById('cuentasBancos', id);
-      const canPay = saldo > 0 && bank?.tipoFondos === 'Crédito' && !bank.consolidadoEnId;
-      return `<details><summary>${escapeHtml(record.descripcion || record.categoriaCasaNombre || 'Gasto Casa')} · ${escapeHtml(formatDate(record.fecha))} · Saldo ${escapeHtml(formatMoney(saldo))}</summary><p>Gasto ${escapeHtml(formatMoney(record.monto))} · Abonado ${escapeHtml(formatMoney(roundMoney(record.monto - saldo)))}</p>${canPay ? `<form data-casa-credit-abono="${escapeHtml(record.id)}" novalidate><div class="form-grid"><label class="form-field"><span>Fecha del abono</span><input type="date" name="fecha" value="${escapeHtml(todayInputValue())}" required></label><label class="form-field"><span>Abono C$</span><input type="number" name="monto" min="0.01" max="${saldo}" step="0.01" required></label><label class="form-field"><span>Cuenta de fondos propios</span><select name="cuentaBancoId" required><option value="">Seleccionar cuenta propia</option>${sources.map((source) => `<option value="${escapeHtml(source.id)}">${escapeHtml(source.nombre)}</option>`).join('')}</select></label><label class="form-field"><span>Observación</span><input name="observacion" maxlength="2000"></label></div><button class="card-action" type="submit" ${sources.length ? '' : 'disabled'}>Registrar abono</button>${sources.length ? '' : '<p>Clasifica una cuenta como Propios en Catálogos → Bancos.</p>'}</form>` : saldo > 0 ? '<p>Edita el gasto y selecciona una cuenta clasificada como Crédito para registrar abonos.</p>' : '<p>Gasto saldado.</p>'}<ul>${casaCreditoAbonos(record).map((abono) => `<li>${escapeHtml(formatDate(abono.fecha))} · ${escapeHtml(formatMoney(abono.monto))} · ${escapeHtml(getBankAccountDisplayName(abono.cuentaBancoId, abono.cuentaBancoNombre))} · ${abono.activo ? 'Aplicado' : `Anulado: ${escapeHtml(abono.motivoAnulacion)}`}${abono.activo && canCurrentRole('annulMovements') ? ` <button type="button" class="danger-action compact" data-casa-credit-annul="${escapeHtml(record.id)}" data-abono-id="${escapeHtml(abono.id)}">Anular abono</button>` : ''}</li>`).join('')}</ul></details>`;
+      const needsReview = casaCreditNeedsFundingReview(record);
+      const canPay = saldo > 0 && bank?.tipoFondos === 'Crédito' && !bank.consolidadoEnId && !needsReview;
+      return `<details><summary>${escapeHtml(record.descripcion || record.categoriaCasaNombre || 'Gasto Casa')} · ${escapeHtml(formatDate(record.fecha))} · Saldo ${escapeHtml(formatMoney(saldo))}</summary><p>Gasto ${escapeHtml(formatMoney(record.monto))} · Principal abonado ${escapeHtml(formatMoney(roundMoney(record.monto - saldo)))}</p>${canPay ? `<form data-casa-credit-abono="${escapeHtml(record.id)}" novalidate><div class="form-grid"><label class="form-field"><span>Fecha del abono</span><input type="date" name="fecha" value="${escapeHtml(todayInputValue())}" required></label><label class="form-field"><span>Principal C$</span><input type="number" name="principal" min="0" max="${saldo}" step="0.01" value="0" required></label><label class="form-field"><span>Intereses C$</span><input type="number" name="intereses" min="0" step="0.01" value="0" required></label><label class="form-field"><span>Total pagado C$</span><input type="number" name="totalPagado" value="0.00" readonly data-casa-credit-total></label><label class="form-field"><span>Cuenta de fondos propios</span><select name="cuentaBancoId" required><option value="">Seleccionar cuenta propia</option>${sources.map((source) => `<option value="${escapeHtml(source.id)}">${escapeHtml(source.nombre)}</option>`).join('')}</select></label><label class="form-field"><span>Observación</span><input name="observacion" maxlength="2000"></label></div><p class="compact-note">Ingresa los intereses cobrados por el banco como monto, sin porcentaje. Puedes registrar solo intereses con Principal en cero. El total debe ser mayor que cero.</p><button class="card-action" type="submit" ${sources.length ? '' : 'disabled'}>Registrar abono</button>${sources.length ? '' : '<p>Clasifica una cuenta como Propios en Catálogos → Bancos.</p>'}</form>` : needsReview ? '<p>Este gasto tiene fondos aplicados desde otro origen. Requiere revisión antes de registrar abonos; se conserva su salida original.</p>' : saldo > 0 ? '<p>Edita el gasto y selecciona una cuenta clasificada como Crédito para registrar abonos.</p>' : '<p>Gasto saldado.</p>'}<ul>${casaCreditoAbonos(record).map((abono) => `<li>${escapeHtml(formatDate(abono.fecha))} · Principal ${escapeHtml(formatMoney(casaCreditoAbonoPrincipal(abono)))} · Intereses ${escapeHtml(formatMoney(casaCreditoAbonoIntereses(abono)))} · Total pagado ${escapeHtml(formatMoney(abono.monto))} · ${escapeHtml(getBankAccountDisplayName(abono.cuentaBancoId, abono.cuentaBancoNombre))} · ${abono.activo ? 'Aplicado' : `Anulado: ${escapeHtml(abono.motivoAnulacion)}`}${abono.activo && canCurrentRole('annulMovements') ? ` <button type="button" class="danger-action compact" data-casa-credit-annul="${escapeHtml(record.id)}" data-abono-id="${escapeHtml(abono.id)}">Anular abono</button>` : ''}</li>`).join('')}</ul></details>`;
     }).join('')}</details>`).join('')}</article>`;
   }
 
@@ -32851,10 +32959,11 @@ Notas importantes:
     const bank = getActiveBankRecords().find((item) => item.id === fields.get('cuentaBancoId') && item.tipoFondos === 'Propios');
     const creditBank = getCatalogRecordById('cuentasBancos', current?.cuentaBancoId);
     const fail = (message) => { showFormValidationError(form, message, casaState); };
-    if (!current || current.activo === false || current.estadoCreditoCasa !== 'Pendiente' || creditBank?.tipoFondos !== 'Crédito' || creditBank.consolidadoEnId) return fail('Selecciona un gasto pendiente con cuenta de crédito válida.');
+    if (!current || current.activo === false || !isCasaCreditoPendiente(current) || creditBank?.tipoFondos !== 'Crédito' || creditBank.consolidadoEnId) return fail('Selecciona un gasto pendiente con cuenta de crédito válida.');
+    if (casaCreditNeedsFundingReview(current)) return fail('Revisa los fondos ya aplicados a este gasto antes de registrar abonos.');
     if (!bank) return fail('Selecciona una cuenta activa clasificada como Propios.');
-    const abono = { id: generateId('abonoCasa'), fecha: cleanText(fields.get('fecha')), monto: parseMoney(fields.get('monto')), cuentaBancoId: bank.id, cuentaBancoNombre: bank.nombre, observacion: cleanText(fields.get('observacion')), activo: true, createdAt: nowIso() };
-    const next = normalizeCasaGastoRecord({ ...current, creditoCasaVersion: 1, abonosCreditoCasa: [...casaCreditoAbonos(current), abono], updatedAt: nowIso(), _fondosLocalOnly: false });
+    const abono = { id: generateId('abonoCasa'), fecha: cleanText(fields.get('fecha')), ...readCasaCreditPaymentAmounts(fields), cuentaBancoId: bank.id, cuentaBancoNombre: bank.nombre, observacion: cleanText(fields.get('observacion')), activo: true, createdAt: nowIso() };
+    const next = normalizeCasaGastoRecord({ ...current, estadoCreditoCasa: 'Pendiente', financiamiento: { repartoSimple: 1, origen: 'propios', prestamoId: '', montoPrestamo: 0, moneda: 'NIO', propios: [] }, creditoCasaVersion: 1, abonosCreditoCasa: [...casaCreditoAbonos(current), abono], updatedAt: nowIso(), _fondosLocalOnly: false });
     const error = validateCasaCreditLedger(next, current);
     if (error) return fail(error);
     const operation = getCasaCashRecords({ casaGastos: [next] }).find((item) => item.id === `${id}:abono:${abono.id}`);
@@ -32893,13 +33002,14 @@ Notas importantes:
   }
 
   function renderCasaCreditBankField(record = {}, disabled = false) {
-    const isCredit = isCasaCreditPaymentMethod(record?.metodoPagoId || record?.metodoPagoNombre);
+    const isCredit = isCasaCreditRecord(record);
+    const showAccount = isCredit || getBankTypeForPaymentMethod(record?.metodoPagoId || record?.metodoPagoNombre) === 'Tarjeta';
     const banks = getCasaCreditBankRecords(record?.cuentaBancoId);
     return `
-      <label class="form-field${isCredit ? '' : ' is-hidden'}" data-casa-credit-bank-field>
-        <span>Cuenta de crédito <span class="required-dot" aria-label="obligatorio">*</span></span>
+      <label class="form-field${showAccount ? '' : ' is-hidden'}" data-casa-credit-bank-field>
+        <span>Cuenta de crédito (si aplica) <span class="required-dot" aria-label="obligatorio">*</span></span>
         <select name="creditoCuentaBancoId" data-casa-credit-bank-select data-base-disabled="${disabled ? 'true' : 'false'}" ${isCredit ? 'required' : ''} ${disabled || !isCredit ? 'disabled' : ''}>
-          <option value="">Seleccionar cuenta de crédito</option>
+          <option value="">Sin crédito · usar fondos propios</option>
           ${banks.map((bank) => `<option value="${escapeHtml(bank.id)}" ${bank.id === record?.cuentaBancoId ? 'selected' : ''}>${escapeHtml(bank.nombre)}${bank.activo ? '' : ' · inactiva'}</option>`).join('')}
         </select>
         <small class="compact-note">${banks.length ? 'Cuenta o tarjeta que financió este gasto.' : 'No hay cuentas clasificadas como Crédito. Clasifícalas en Catálogos → Bancos.'}</small>
@@ -32913,19 +33023,20 @@ Notas importantes:
     const select = form.querySelector('[data-casa-credit-bank-select]');
     if (!method || !field || !select) return;
     const sync = () => {
-      const isCredit = isCasaCreditPaymentMethod(method.value);
-      field.classList.toggle('is-hidden', !isCredit);
-      select.required = isCredit;
-      select.disabled = select.dataset.baseDisabled === 'true' || !isCredit;
+      const explicitCredit = isCasaCreditPaymentMethod(method.value);
+      const showAccount = explicitCredit || getBankTypeForPaymentMethod(method.value) === 'Tarjeta';
+      field.classList.toggle('is-hidden', !showAccount);
+      select.required = explicitCredit;
+      select.disabled = select.dataset.baseDisabled === 'true' || !showAccount;
+      if (!showAccount) select.value = '';
     };
     method.addEventListener('change', sync);
     sync();
   }
 
   function renderCasaCreditStatusField(record = {}, disabled = false) {
-    if (record?.creditoCasaVersion === 1) return `<label class="form-field"><span>Estado crédito Casa</span><input type="hidden" name="estadoCreditoCasa" value="Pendiente"><span>${casaCreditoSaldo(record) === 0 ? 'Pagado' : casaCreditoAbonos(record).some((item) => item.activo) ? 'Parcial' : 'Pendiente'}</span><small>El estado se calcula con los abonos registrados.</small></label>`;
-    const selectedMethod = cleanText(record?.metodoPagoId || record?.metodoPagoNombre);
-    const isCredit = isCasaCreditPaymentMethod(selectedMethod);
+    if (record?.creditoCasaVersion === 1) return `<label class="form-field"><span>Estado crédito Casa</span><input type="hidden" name="estadoCreditoCasa" value="Pendiente"><span>${casaCreditoSaldo(record) === 0 ? 'Pagado' : casaCreditoSaldo(record) < record.monto ? 'Parcial' : 'Pendiente'}</span><small>El estado se calcula con los abonos registrados.</small></label>`;
+    const isCredit = isCasaCreditRecord(record);
     const selectedStatus = normalizeCasaCreditStatus(record?.estadoCreditoCasa || record?.casaCreditoEstado || record?.estadoCredito || record?.estadoCasaCredito, 'Pendiente') || 'Pendiente';
     return `
       <label class="form-field casa-credit-state-field${isCredit ? '' : ' is-hidden'}" data-casa-credit-state-field>
@@ -32947,7 +33058,7 @@ Notas importantes:
     if (!methodSelect || !stateField || !stateSelect) return;
 
     const sync = () => {
-      const isCredit = isCasaCreditPaymentMethod(methodSelect.value);
+      const isCredit = isCasaCreditForm(form);
       const baseDisabled = methodSelect.disabled;
       stateField.classList.toggle('is-hidden', !isCredit);
       stateSelect.required = isCredit;
@@ -32960,14 +33071,14 @@ Notas importantes:
       }
     };
 
-    methodSelect.addEventListener('change', sync);
+    form.addEventListener('change', sync);
     sync();
   }
 
   function isCasaCreditoPendiente(record) {
     const normalized = normalizeCasaGastoRecord(record);
     if (!normalized.activo) return false;
-    if (!isCasaCreditPaymentMethod(normalized.metodoPagoId || normalized.metodoPagoNombre)) return false;
+    if (!isCasaCreditRecord(normalized)) return false;
     return normalized.creditoCasaVersion === 1 ? casaCreditoSaldo(normalized) > 0 : (normalizeCasaCreditStatus(normalized.estadoCreditoCasa, 'Pendiente') || 'Pendiente') === 'Pendiente';
   }
 
@@ -33229,8 +33340,9 @@ Notas importantes:
     const metodo = getCatalogRecordById('metodosPago', record.metodoPagoId);
     const cuenta = getCatalogRecordById('cuentasBancos', record.cuentaBancoId);
     const categoriaNombre = categoria?.nombre || record.categoriaCasaNombre || 'Categoría no encontrada';
-    const estadoCreditoCasa = record.creditoCasaVersion === 1 ? (casaCreditoSaldo(record) === 0 ? 'Pagado' : casaCreditoAbonos(record).some((item) => item.activo) ? 'Parcial' : 'Pendiente') : isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre) ? (record.estadoCreditoCasa || 'Pendiente') : '';
-    const searchText = normalizeNameForCompare([categoriaNombre, record.descripcion, metodo?.nombre, record.metodoPagoNombre, estadoCreditoCasa, cuenta?.nombre, record.cuentaBancoNombre, record.observacion].join(' '));
+    const estadoCreditoCasa = record.creditoCasaVersion === 1 ? (casaCreditoSaldo(record) === 0 ? 'Pagado' : casaCreditoSaldo(record) < record.monto ? 'Parcial' : 'Pendiente') : isCasaCreditRecord(record) ? (record.estadoCreditoCasa || 'Pendiente') : '';
+    const desgloseAbono = record._casaAbonoOrigenId && record.principalAbonoCasa !== undefined ? `Principal ${formatMoney(record.principalAbonoCasa)} · Intereses ${formatMoney(record.interesesAbonoCasa)}` : '';
+    const searchText = normalizeNameForCompare([categoriaNombre, record.descripcion, metodo?.nombre, record.metodoPagoNombre, estadoCreditoCasa, cuenta?.nombre, record.cuentaBancoNombre, record.observacion, desgloseAbono].join(' '));
 
     return `
       <tr class="compact-record-row casa-row" data-casa-card data-search-text="${escapeHtml(searchText)}">
@@ -33241,7 +33353,7 @@ Notas importantes:
         <td data-label="Método"><span>${escapeHtml(metodo?.nombre || record.metodoPagoNombre || 'Método no encontrado')}</span></td>
         <td data-label="Estado"><span>${escapeHtml(estadoCreditoCasa || '—')}</span></td>
         <td data-label="Banco / cuenta"><span>${escapeHtml(cuenta?.nombre || record.cuentaBancoNombre || '—')}</span></td>
-        <td data-label="Observación"><span title="${escapeHtml(record.observacion || '—')}">${escapeHtml(record.observacion || '—')}</span></td>
+        <td data-label="Observación"><span title="${escapeHtml([desgloseAbono, record.observacion].filter(Boolean).join(' · ') || '—')}">${escapeHtml([desgloseAbono, record.observacion].filter(Boolean).join(' · ') || '—')}</span></td>
         <td data-label="Acciones" class="actions-cell">
           <div class="record-actions compact-row-actions">
             ${record._casaAbonoOrigenId ? '<span>Gestionar en Tarjetas</span>' : `
@@ -33424,6 +33536,7 @@ Notas importantes:
     getCasaGastosOrdenados({ includeInactive: true }).forEach((record) => {
       const safeDate = toDateInputValue(record.fecha);
       if (safeDate) years.add(safeDate.slice(0, 4));
+      casaCreditoAbonos(record).forEach((abono) => { const fecha = toDateInputValue(abono.fecha); if (fecha) years.add(fecha.slice(0, 4)); });
     });
     if (casaState.year) years.add(String(casaState.year));
     return Array.from(years).filter((year) => /^\d{4}$/.test(year)).sort((a, b) => Number(b) - Number(a));
@@ -33445,11 +33558,11 @@ Notas importantes:
     const metodo = getCatalogRecordById('metodosPago', cleanText(formData.get('metodoPagoId')));
     const methodValue = metodo?.id || metodo?.nombre || formData.get('metodoPagoId');
     const requiredBankType = getBankTypeForPaymentMethod(methodValue);
-    const isCredit = isCasaCreditPaymentMethod(methodValue);
+    const isCredit = isCasaCreditForm(form, formData);
     const cuenta = isCredit
       ? getCasaCreditBankRecords(existingRecord?.cuentaBancoId).find((bank) => bank.id === cleanText(formData.get('creditoCuentaBancoId')))
       : (requiredBankType ? getValidBankForPaymentMethod(methodValue, formData.get('cuentaBancoId'), existingRecord) : null);
-    const estadoCreditoCasa = isCasaCreditPaymentMethod(methodValue)
+    const estadoCreditoCasa = isCredit
       ? (normalizeCasaCreditStatus(formData.get('estadoCreditoCasa'), 'Pendiente') || 'Pendiente')
       : '';
 
@@ -33485,12 +33598,12 @@ Notas importantes:
     if (!getActiveCatalogRecords('categoriasCasa').some((item) => item.id === record.categoriaCasaId) && record.categoriaCasaId !== existingRecord?.categoriaCasaId) return 'Selecciona una Categoría Casa activa.';
     if (Number.isNaN(parseMoney(record.monto)) || record.monto <= 0) return 'El monto debe ser mayor que cero.';
     if (!record.metodoPagoId || !getOutgoingPaymentMethods(existingRecord?.metodoPagoId).some((item) => item.id === record.metodoPagoId)) return 'Selecciona un método de pago activo.';
-    if (isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre) && !['Pendiente', 'Pagado'].includes(record.estadoCreditoCasa)) return 'Selecciona un estado válido para el crédito Casa.';
+    if (isCasaCreditRecord(record) && !['Pendiente', 'Pagado'].includes(record.estadoCreditoCasa)) return 'Selecciona un estado válido para el crédito Casa.';
     if (record.financiamiento && !isFondosCompartidos(record.financiamiento) && ['prestamo', 'mixto'].includes(record.financiamiento.origen)) return 'En este módulo selecciona Préstamos e Ingresos para utilizar fondos de Financiero.';
     if (record.estadoCreditoCasa === 'Pagado' && (!existingRecord || existingRecord.estadoCreditoCasa !== 'Pagado')) return 'Registra el pago en Tarjetas · deuda y abonos.';
     const ledgerError = validateCasaCreditLedger(record, existingRecord);
     if (ledgerError) return ledgerError;
-    const isCredit = isCasaCreditPaymentMethod(record.metodoPagoId || record.metodoPagoNombre);
+    const isCredit = isCasaCreditRecord(record);
     const bankError = isCredit
       ? (getCasaCreditBankRecords(existingRecord?.cuentaBancoId).some((bank) => bank.id === record.cuentaBancoId) ? '' : 'Selecciona una cuenta clasificada como Crédito en Catálogos → Bancos.')
       : validateBankForPaymentMethod(record, existingRecord);
@@ -33503,9 +33616,10 @@ Notas importantes:
     const records = Array.isArray(appData.casaGastos) ? appData.casaGastos : [];
     const existingRecord = existingId ? records.find((record) => record.id === existingId) : null;
     if (existingRecord?.activo === false && existingRecord.fondosControlado) { notifyAction(casaState, 'No se puede editar un gasto Casa anulado.', 'error'); return; }
+    if (existingRecord && isCasaCreditRecord(existingRecord) && casaCreditNeedsFundingReview(existingRecord)) { showFormValidationError(form, 'Este gasto tiene fondos aplicados desde otro origen. Requiere revisión antes de editarlo.', casaState); return; }
     const newRecord = buildCasaGastoFromForm(form, existingRecord);
     if (existingRecord && casaCreditoAbonos(existingRecord).length) { showFormValidationError(form, 'Este crédito tiene historial de abonos. Conserva sus datos; administra los abonos en Tarjetas.', casaState); return; }
-    if (isCasaCreditPaymentMethod(newRecord.metodoPagoId || newRecord.metodoPagoNombre) && newRecord.estadoCreditoCasa === 'Pendiente') { newRecord.creditoCasaVersion = 1; newRecord.abonosCreditoCasa = []; }
+    if (isCasaCreditRecord(newRecord) && newRecord.estadoCreditoCasa === 'Pendiente') { newRecord.creditoCasaVersion = 1; newRecord.abonosCreditoCasa = []; }
     const validationError = validateCasaGastoRecord(newRecord, existingRecord);
 
     if (validationError) {
@@ -37852,6 +37966,7 @@ Exportado: ${exportDateLabel}
         buildPagosSheet(summary),
         buildGastosSheet(summary),
         ...(summary.financiamiento ? [buildFinancieroSheet(summary)] : []),
+        ...(summary.casaTarjetas?.version === 1 ? [buildCasaTarjetasSheet(summary.casaTarjetas)] : []),
         buildCatalogosSheet()
       ]
     };
@@ -37918,6 +38033,28 @@ Exportado: ${exportDateLabel}
       totalGlobalCasa,
       disponibleDespuesCasa: roundMoney(utilidadKpk - totalGlobalCasa)
     };
+  }
+
+  function buildCasaTarjetasSheet(report) {
+    const rows = [[xlsxTitle('KSA PRÁCTIKA — Tarjetas Casa')],
+      [xlsxText('Criterio'), xlsxText('Pagos por fecha del abono. El principal pendiente acumula las compras y abonos hasta el fin del período. Intereses incluidos en Total pagado; no sumar nuevamente a Casa ni a gastos productivos.')],
+      [xlsxText('Saldo hasta'), xlsxText(report.saldoHasta || 'Datos cargados')], [],
+      xlsxHeaderRow(['Indicador', 'C$']),
+      [xlsxText('Principal pendiente'), xlsxMoney(report.principalPendiente)],
+      [xlsxText('Principal abonado en período'), xlsxMoney(report.principalAbonado)],
+      [xlsxText('Intereses pagados en período'), xlsxMoney(report.interesesPagados)],
+      [xlsxTotalText('Total pagado en período'), xlsxTotalMoney(report.totalPagado)], [],
+      [xlsxSubtitle('Deudas y principal acumulado hasta el fin del período')],
+      xlsxHeaderRow(['Fecha compra', 'Tarjeta', 'Gasto', 'Principal original C$', 'Principal abonado acumulado C$', 'Principal pendiente C$', 'Revisión', 'ID gasto'])];
+    (report.deudas || []).forEach((item) => rows.push([xlsxDate(item.fecha), xlsxText(item.cuentaCreditoNombre), xlsxText(item.descripcion),
+      xlsxMoney(item.montoOriginal), xlsxMoney(item.principalAbonado), xlsxMoney(item.principalPendiente),
+      xlsxText(item.requiereRevision ? 'Revisar fondos anteriores' : ''), xlsxText(item.gastoId)]));
+    rows.push([], [xlsxSubtitle('Pagos del período; anulados conservados sin sumar a totales')],
+      xlsxHeaderRow(['Fecha abono', 'Tarjeta', 'Gasto', 'Principal C$', 'Intereses C$', 'Total pagado C$', 'Cuenta de origen', 'Estado', 'ID gasto', 'ID abono', 'Observación / motivo']));
+    (report.pagos || []).forEach((item) => rows.push([xlsxDate(item.fecha), xlsxText(item.cuentaCreditoNombre), xlsxText(item.descripcion),
+      xlsxMoney(item.principal), xlsxMoney(item.intereses), xlsxMoney(item.totalPagado), xlsxText(item.cuentaOrigenNombre),
+      xlsxText(item.activo ? 'Aplicado' : 'Anulado'), xlsxText(item.gastoId), xlsxText(item.abonoId), xlsxText(item.activo ? item.observacion : item.motivoAnulacion)]));
+    return { name: 'Tarjetas Casa', rows, cols: [34, 28, 36, 22, 28, 24, 28, 28, 26, 26, 40] };
   }
 
   function buildResumenEjercicioData(summary) {
@@ -38017,6 +38154,12 @@ Exportado: ${exportDateLabel}
       [xlsxTotalText('Total global Casa'), xlsxTotalMoney(casaResumen.totalGlobalCasa)],
       [xlsxTotalText('Disponible después de Casa'), xlsxTotalMoney(casaResumen.disponibleDespuesCasa)]
     );
+
+    if (summary.casaTarjetas?.version === 1) rows.push([], [xlsxSubtitle('Tarjetas Casa · desglose informativo')],
+      [xlsxText('Principal pendiente al fin del período'), xlsxMoney(summary.casaTarjetas.principalPendiente)],
+      [xlsxText('Principal abonado en período'), xlsxMoney(summary.casaTarjetas.principalAbonado)],
+      [xlsxText('Intereses pagados en período'), xlsxMoney(summary.casaTarjetas.interesesPagados)],
+      [xlsxText('Total pagado en período (ya incluido en Casa)'), xlsxMoney(summary.casaTarjetas.totalPagado)]);
 
     return { name: 'Resumen', rows, cols: [34, 18, 18, 16, 18, 14, 18, 18] };
   }
@@ -40509,7 +40652,7 @@ ${rowsXml}
       button.addEventListener('click', clearCasaFilters);
     });
 
-    viewRoot.querySelectorAll('[data-casa-credit-abono]').forEach((form) => { form.addEventListener('submit', (event) => { event.preventDefault(); saveCasaCreditAbono(form); }); });
+    viewRoot.querySelectorAll('[data-casa-credit-abono]').forEach(bindCasaCreditAbonoForm);
     viewRoot.querySelectorAll('[data-casa-credit-annul]').forEach((button) => { button.addEventListener('click', () => annulCasaCreditAbono(button.dataset.casaCreditAnnul, button.dataset.abonoId)); });
 
     viewRoot.querySelectorAll('[data-casa-form]').forEach((form) => {
