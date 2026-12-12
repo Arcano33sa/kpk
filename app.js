@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.212-verificacion-tarjetas-e4';
+  const APP_VERSION = '0.18.213-regularizacion-casa';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -5831,6 +5831,7 @@ Notas importantes:
     const isCredit = raw.creditoCasaVersion === 1 || isCasaCreditPaymentMethod(metodoPagoId || metodoPagoNombre);
     return {
       ...fondosControlFields(raw),
+      ...(raw.regularizacionCreditoCasa ? { regularizacionCreditoCasa: { ...raw.regularizacionCreditoCasa } } : {}),
       ...(raw.financiamiento ? { financiamiento: normalizeFinanciamientoPago(raw.financiamiento) } : {}),
       ...(raw.creditoCasaVersion === 1 ? { fondosControlado: true, creditoCasaVersion: 1, abonosCreditoCasa: Array.isArray(raw.abonosCreditoCasa) ? raw.abonosCreditoCasa.map((item) => ({ ...item })) : raw.abonosCreditoCasa } : {}),
       ...(cleanText(raw._casaAbonoOrigenId) ? { _casaAbonoOrigenId: cleanText(raw._casaAbonoOrigenId), ...(raw.principalAbonoCasa !== undefined ? { principalAbonoCasa: raw.principalAbonoCasa, interesesAbonoCasa: raw.interesesAbonoCasa } : {}) } : {}),
@@ -8533,12 +8534,14 @@ Notas importantes:
           if (collection === 'casaGastos' && !recovered) { const error = validateCasaCreditLedger(payload, previous); if (error) throw new Error(error); }
           if (!recovered && previous?.activo === false && payload.activo !== false && ['gastos', 'casaGastos'].includes(collection)) throw new Error('No se puede reactivar una operación anulada.');
           if (payload.activo === false && !canCurrentRole('annulMovements')) throw new Error('Solo Administrador puede anular operaciones con fondos.');
+          const creditRegularizationOnly = collection === 'casaGastos' && isCasaCreditRegularizationOnlyChange(payload, previous);
+          if (creditRegularizationOnly && !canCurrentRole('editCatalogs')) throw new Error('Solo Administrador puede regularizar créditos históricos.');
           const creditAbonoOnly = collection === 'casaGastos' && isCasaCreditAbonoOnlyChange(payload, previous);
           if (creditAbonoOnly && !canCurrentRole('annulMovements') && casaCreditoAbonos(previous).some((item) => item.activo && casaCreditoAbonos(payload).find((next) => next.id === item.id)?.activo === false)) throw new Error('Solo Administrador puede anular abonos Casa.');
-          if (!recovered && !creditAbonoOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
-          operations.push({ entry, collection, previous, payload, token, recovered });
+          if (!recovered && !creditAbonoOnly && !creditRegularizationOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
+          operations.push({ entry, collection, previous, payload, token, recovered, creditRegularizationOnly });
         }
-        const fundingOperations = operations.flatMap((operation) => operation.collection === 'prestamosFinancieros'
+        const fundingOperations = operations.flatMap((operation) => operation.creditRegularizationOnly ? [] : operation.collection === 'prestamosFinancieros'
           ? bancoAbonos(operation.payload).map((payment) => ({ ...operation, collection: 'abonosBancarios', loanId: operation.payload.id, payload: payment, previous: bancoAbonos(operation.previous || {}).find((item) => item.id === payment.id) }))
           : operation.collection === 'comprasProveedores' ? [] : [operation]);
         for (const operation of operations.filter((item) => item.collection === 'prestamosFinancieros' && !item.recovered)) {
@@ -20861,6 +20864,12 @@ Notas importantes:
 
   function validateFundingReplacement(incoming) {
     for (const previous of appData.casaGastos || []) {
+      if (isCasaCreditRegularized(previous)) {
+        const next = (incoming.casaGastos || []).find((record) => record.id === previous.id);
+        if (!next) return 'El respaldo omite un gasto regularizado de Casa.';
+        const error = validateCasaCreditRegularization(next, previous, incoming);
+        if (error) return error;
+      }
       if (previous.creditoCasaVersion !== 1) continue;
       const next = (incoming.casaGastos || []).find((record) => record.id === previous.id);
       if (!next) return 'El respaldo omite un crédito con control de abonos Casa.';
@@ -32694,6 +32703,7 @@ Notas importantes:
 
         ${renderCasaCreditReport(buildCasaCreditReport(appData, { month: casaState.month, year: casaState.year, categoriaCasaId: casaState.categoriaCasaId }))}
         ${renderCasaCreditAccounts()}
+        ${renderCasaCreditRegularization()}
         <div class="casa-layout">
           <article class="panel-card casa-form-card">
             <div class="section-title-row">
@@ -32843,7 +32853,7 @@ Notas importantes:
     for (const record of data.casaGastos || []) {
       if (record.activo === false || !isCasaCreditRecord(record, data) || (options.categoriaCasaId && record.categoriaCasaId !== options.categoriaCasaId)
         || (to && record.fecha > to) || (cutoff && !isExcelFinanceRecordAtCutoff(record, cutoff))) continue;
-      if (record.creditoCasaVersion !== 1 && record.estadoCreditoCasa === 'Pagado') continue;
+      if (isCasaCreditRegularized(record, cutoff) || (record.creditoCasaVersion !== 1 && record.estadoCreditoCasa === 'Pagado')) continue;
       const cuentaNombre = bankName(record.cuentaBancoId, record.cuentaBancoNombre);
       let principalAcumulado = 0;
       for (const abono of casaCreditoAbonos(record)) {
@@ -32882,8 +32892,103 @@ Notas importantes:
       && bankConsolidationSignature(casaCreditoAbonos(previous)) !== bankConsolidationSignature(casaCreditoAbonos(payload));
   }
 
+  function isCasaCreditRegularized(record, cutoff = '') {
+    const mark = record?.regularizacionCreditoCasa;
+    return mark?.version === 1 && mark.sinMovimientoFondos === true
+      && (!cutoff || Date.parse(mark.registradoAt) <= Date.parse(cutoff));
+  }
+
+  function casaRegularizationOriginalSignature(record) {
+    const value = normalizeCasaGastoRecord(record);
+    ['regularizacionCreditoCasa', 'updatedAt', 'fondosControlado', 'revisionFinanciamiento', 'fondosMutationId', '_fondosPending', '_fondosSyncedSignature', '_fondosLocalOnly'].forEach((key) => delete value[key]);
+    return bankConsolidationSignature(value);
+  }
+
+  function validateCasaCreditRegularization(record, previous = null, data = appData) {
+    const mark = record?.regularizacionCreditoCasa, old = previous?.regularizacionCreditoCasa;
+    if (!mark) return old ? 'No se puede quitar la regularización histórica de Casa.' : '';
+    if (!isCasaCreditRegularized(record) || !cleanText(mark.id) || !bancoFechaValida(mark.anterioresA)
+      || !Number.isFinite(Date.parse(mark.registradoAt)) || !cleanText(mark.motivo) || !cleanText(mark.respaldoKey)
+      || mark.montoOriginal !== record.monto || record.fecha >= mark.anterioresA || record.activo === false
+      || record.creditoCasaVersion === 1 || casaCreditoAbonos(record).length || !isCasaCreditRecord(record, data)) return 'La regularización solo admite créditos históricos activos sin abonos, conservando su importe y fecha.';
+    if (casaCreditNeedsFundingReview(record) || getFondosPartes(record.financiamiento).length || record.financiamiento?.montoFinanciero || record.financiamiento?.montoPrestamo) return 'Este crédito tiene fondos aplicados; no puede regularizarse sin una revisión específica.';
+    if (previous && casaRegularizationOriginalSignature(record) !== casaRegularizationOriginalSignature(previous)) return 'Regularizar no permite modificar el gasto, sus fondos ni sus relaciones.';
+    if (old && bankConsolidationSignature(old) !== bankConsolidationSignature(mark)) return 'El historial de regularización no se reescribe.';
+    return '';
+  }
+
+  function isCasaCreditRegularizationOnlyChange(payload, previous) {
+    return Boolean(previous && !previous.regularizacionCreditoCasa && payload.regularizacionCreditoCasa
+      && !validateCasaCreditRegularization(payload, previous));
+  }
+
+  function buildCasaCreditRegularizationPlan(data, anterioresA) {
+    if (!bancoFechaValida(anterioresA)) throw new Error('Selecciona una fecha válida para el corte histórico.');
+    const records = (data.casaGastos || []).filter((record) => record.activo !== false && !isCasaCreditRegularized(record)
+      && isCasaCreditRecord(record, data) && record.estadoCreditoCasa !== 'Pagado' && record.fecha < anterioresA);
+    if (!records.length) throw new Error('No hay créditos antiguos pendientes anteriores a esa fecha.');
+    if (records.some((record) => record.creditoCasaVersion === 1 || casaCreditoAbonos(record).length || casaCreditNeedsFundingReview(record)
+      || getFondosPartes(record.financiamiento).length || record.financiamiento?.montoFinanciero || record.financiamiento?.montoPrestamo)) throw new Error('El corte incluye créditos con abonos o fondos aplicados. No se preparó ninguna regularización.');
+    if (records.some((record) => !cleanText(record.id)) || new Set(records.map((record) => record.id)).size !== records.length) throw new Error('Hay IDs duplicados; no se preparó la regularización.');
+    return { anterioresA, records: records.map((record) => clonePlainObject(record, {})), total: sumMoney(records, (record) => record.monto),
+      signature: bankConsolidationSignature(records.map((record) => ({ id: record.id, original: casaRegularizationOriginalSignature(record) })).sort((a, b) => a.id.localeCompare(b.id))) };
+  }
+
+  function applyCasaCreditRegularizationPlan(data, plan, stamp, id, respaldoKey) {
+    const current = buildCasaCreditRegularizationPlan(data, plan.anterioresA);
+    if (current.signature !== plan.signature) throw new Error('Los créditos cambiaron desde la revisión. Vuelve a preparar el corte.');
+    const ids = new Set(current.records.map((record) => record.id));
+    const next = { ...data, casaGastos: (data.casaGastos || []).map((record) => {
+      if (!ids.has(record.id)) return record;
+      const updated = { ...record, fondosControlado: true, _fondosLocalOnly: false, updatedAt: stamp,
+        regularizacionCreditoCasa: { version: 1, id, anterioresA: plan.anterioresA, registradoAt: stamp, respaldoKey,
+          motivo: 'Regularización histórica autorizada; sin pago ni movimiento de fondos.', montoOriginal: record.monto, sinMovimientoFondos: true } };
+      const error = validateCasaCreditRegularization(updated, record, data);
+      if (error) throw new Error(error);
+      return updated;
+    }) };
+    // Comparar aplicaciones y saldo propio antes de permitir la escritura local.
+    const funds = (value) => bankConsolidationSignature(getFondosOperaciones(value).filter((operation) => operation.activo).map((operation) => ({ key: operation.key, monto: operation.monto, fondos: operation.record.financiamiento || null })).sort((a, b) => a.key.localeCompare(b.key)));
+    if (funds(data) !== funds(next) || bankConsolidationSignature(getCuentaPrincipalSaldo(data)) !== bankConsolidationSignature(getCuentaPrincipalSaldo(next))) throw new Error('La regularización alteraría fondos. No se aplicó ningún cambio.');
+    return next;
+  }
+
+  function renderCasaCreditRegularization() {
+    if (!canCurrentRole('editCatalogs')) return '';
+    const plan = casaState.regularizationPlan;
+    const cutoff = plan?.anterioresA || `${casaState.year || todayInputValue().slice(0, 4)}-${casaState.month || '01'}-01`;
+    const history = (appData.casaGastos || []).filter((record) => isCasaCreditRegularized(record));
+    return `<article class="panel-card"><details${plan ? ' open' : ''}><summary>Regularización histórica de tarjetas${history.length ? ` · ${history.length} registros conservados` : ''}</summary><p>Retira de pendientes los créditos antiguos sin registrar pagos, intereses ni movimientos de fondos. Conserva los gastos originales y sus IDs. Los créditos desde la fecha elegida permanecen pendientes.</p><form data-casa-regularization-preview novalidate><label class="form-field"><span>Regularizar créditos anteriores a</span><input type="date" name="anterioresA" required value="${escapeHtml(cutoff)}"></label><button class="secondary-action" type="submit">Revisar créditos antiguos</button></form>${plan ? `<p><strong>${plan.records.length} registros · ${escapeHtml(formatMoney(plan.total))}</strong>. Salida de fondos: C$0.00.</p><ul>${plan.records.map((record) => `<li>${escapeHtml(formatDate(record.fecha))} · ${escapeHtml(record.descripcion || record.categoriaCasaNombre)} · ${escapeHtml(formatMoney(record.monto))}</li>`).join('')}</ul><button type="button" class="card-action" data-casa-regularization-apply>Regularizar estos ${plan.records.length} registros sin mover fondos</button>` : ''}${history.length ? `<h3>Historial regularizado · sin movimientos de fondos</h3><ul>${history.map((record) => `<li>${escapeHtml(formatDate(record.fecha))} · ${escapeHtml(record.descripcion || record.categoriaCasaNombre)} · ${escapeHtml(formatMoney(record.monto))} · Regularizado ${escapeHtml(formatDateTime(record.regularizacionCreditoCasa.registradoAt))}</li>`).join('')}</ul>` : ''}</details></article>`;
+  }
+
+  function previewCasaCreditRegularization(form) {
+    if (!requireRolePermission('editCatalogs', casaState)) return;
+    try { casaState.regularizationPlan = buildCasaCreditRegularizationPlan(appData, cleanText(new FormData(form).get('anterioresA'))); }
+    catch (error) { casaState.regularizationPlan = null; notifyAction(casaState, error.message, 'error'); }
+    renderRoute({ preserveScroll: true });
+  }
+
+  function applyCasaCreditRegularization() {
+    if (!requireRolePermission('editCatalogs', casaState) || !casaState.regularizationPlan) return;
+    const before = clonePlainObject(appData, {}), plan = casaState.regularizationPlan;
+    const stamp = nowIso(), id = generateId('regularizacionCasa'), respaldoKey = `KSA_PRACTIKA_CASA_REGULARIZACION_${id}`;
+    try {
+      const next = applyCasaCreditRegularizationPlan(before, plan, stamp, id, respaldoKey);
+      if (localStorage.getItem(respaldoKey) !== null) throw new Error('El respaldo de esta operación ya existe; no se sobrescribió.');
+      localStorage.setItem(respaldoKey, JSON.stringify({ id, registradoAt: stamp, anterioresA: plan.anterioresA, total: plan.total, records: plan.records }));
+      appData = next;
+      if (!persistFundingOperation(before, casaState)) return;
+    } catch (error) { appData = before; notifyAction(casaState, error.message || 'No se pudo guardar la regularización.', 'error'); return; }
+    plan.records.forEach((record) => registerSessionChange({ module: 'Casa', operation: 'editar', recordId: record.id }));
+    registerActivity({ module: 'Casa', action: 'Regularización histórica', entityType: 'Créditos Casa', entityRef: id, detail: `${plan.records.length} registros. Sin movimientos de fondos. Respaldo: ${respaldoKey}`, source: 'local' });
+    casaState.regularizationPlan = null;
+    casaState.message = `${plan.records.length} créditos antiguos regularizados sin mover fondos. Historial conservado. Usa Guardar datos para compartir la regularización.`;
+    casaState.messageType = 'success';
+    renderRoute({ preserveScroll: true });
+  }
+
   function casaCreditoSaldo(record) {
-    if (record.activo === false) return 0;
+    if (record.activo === false || isCasaCreditRegularized(record)) return 0;
     if (record.creditoCasaVersion !== 1) return isCasaCreditoPendiente(record) ? roundMoney(record.monto) : 0;
     return roundMoney(record.monto - sumMoney(casaCreditoAbonos(record).filter((item) => item.activo !== false), casaCreditoAbonoPrincipal));
   }
@@ -32891,6 +32996,7 @@ Notas importantes:
   function getCasaCashRecords(data = appData) {
     const cutoff = data.excelFinanceCutoffAt;
     return (data.casaGastos || []).flatMap((record) => {
+      if (isCasaCreditRegularized(record, cutoff)) return [];
       if (record.creditoCasaVersion !== 1) {
         // Conservar el tratamiento original de cortes y fondos pendientes de revisión.
         if (!cutoff && isCasaCreditRecord(record, data) && record.estadoCreditoCasa !== 'Pagado' && !casaCreditNeedsFundingReview(record)) return [];
@@ -32912,6 +33018,8 @@ Notas importantes:
   }
 
   function validateCasaCreditLedger(record, previous = null, data = appData) {
+    const regularizationError = validateCasaCreditRegularization(record, previous, data);
+    if (regularizationError) return regularizationError;
     const abonos = casaCreditoAbonos(record), old = casaCreditoAbonos(previous);
     if (record.creditoCasaVersion !== 1) return old.length || previous?.creditoCasaVersion === 1 ? 'No se puede quitar el control de abonos del crédito Casa.' : '';
     if (!isCasaCreditRecord({ metodoPagoId: record.metodoPagoId, metodoPagoNombre: record.metodoPagoNombre, cuentaBancoId: record.cuentaBancoId }, data) || record.estadoCreditoCasa !== 'Pendiente' || !cleanText(record.cuentaBancoId)) return 'El crédito con abonos debe conservar su cuenta y estado controlado.';
@@ -32940,7 +33048,7 @@ Notas importantes:
   }
 
   function renderCasaCreditAccounts() {
-    const records = (appData.casaGastos || []).filter((record) => record.activo !== false && isCasaCreditRecord(record) && (record.estadoCreditoCasa !== 'Pagado' || record.creditoCasaVersion === 1));
+    const records = (appData.casaGastos || []).filter((record) => record.activo !== false && !isCasaCreditRegularized(record) && isCasaCreditRecord(record) && (record.estadoCreditoCasa !== 'Pagado' || record.creditoCasaVersion === 1));
     const groups = new Map();
     records.forEach((record) => { const id = record.cuentaBancoId || ''; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(record); });
     const sources = getActiveBankRecords().filter((bank) => bank.tipoFondos === 'Propios');
@@ -33077,7 +33185,7 @@ Notas importantes:
 
   function isCasaCreditoPendiente(record) {
     const normalized = normalizeCasaGastoRecord(record);
-    if (!normalized.activo) return false;
+    if (!normalized.activo || isCasaCreditRegularized(normalized)) return false;
     if (!isCasaCreditRecord(normalized)) return false;
     return normalized.creditoCasaVersion === 1 ? casaCreditoSaldo(normalized) > 0 : (normalizeCasaCreditStatus(normalized.estadoCreditoCasa, 'Pendiente') || 'Pendiente') === 'Pendiente';
   }
@@ -33384,7 +33492,7 @@ Notas importantes:
   }
 
   function getCasaGastosParaListadoPrincipal() {
-    return getCasaGastosOrdenados().filter((record) => record.creditoCasaVersion !== 1 || isCasaCreditoPendiente(record)).concat(getCasaCashRecords().filter((record) => record._casaAbonoOrigenId && record.activo).map(normalizeCasaGastoRecord)).filter((record) => {
+    return getCasaGastosOrdenados().filter((record) => !isCasaCreditRegularized(record) && (record.creditoCasaVersion !== 1 || isCasaCreditoPendiente(record))).concat(getCasaCashRecords().filter((record) => record._casaAbonoOrigenId && record.activo).map(normalizeCasaGastoRecord)).filter((record) => {
       if (casaState.month && record.fecha.slice(5, 7) !== casaState.month) return false;
       if (casaState.year && record.fecha.slice(0, 4) !== casaState.year) return false;
       if (casaState.categoriaCasaId && record.categoriaCasaId !== casaState.categoriaCasaId) return false;
@@ -33617,6 +33725,7 @@ Notas importantes:
     const existingRecord = existingId ? records.find((record) => record.id === existingId) : null;
     if (existingRecord?.activo === false && existingRecord.fondosControlado) { notifyAction(casaState, 'No se puede editar un gasto Casa anulado.', 'error'); return; }
     if (existingRecord && isCasaCreditRecord(existingRecord) && casaCreditNeedsFundingReview(existingRecord)) { showFormValidationError(form, 'Este gasto tiene fondos aplicados desde otro origen. Requiere revisión antes de editarlo.', casaState); return; }
+    if (isCasaCreditRegularized(existingRecord)) { showFormValidationError(form, 'Este gasto conserva una regularización histórica; no se reescribe.', casaState); return; }
     const newRecord = buildCasaGastoFromForm(form, existingRecord);
     if (existingRecord && casaCreditoAbonos(existingRecord).length) { showFormValidationError(form, 'Este crédito tiene historial de abonos. Conserva sus datos; administra los abonos en Tarjetas.', casaState); return; }
     if (isCasaCreditRecord(newRecord) && newRecord.estadoCreditoCasa === 'Pendiente') { newRecord.creditoCasaVersion = 1; newRecord.abonosCreditoCasa = []; }
@@ -33669,6 +33778,7 @@ Notas importantes:
   function deleteCasaGastoRecord(recordId) {
     const records = Array.isArray(appData.casaGastos) ? appData.casaGastos : [];
     const record = records.find((item) => item.id === recordId);
+    if (isCasaCreditRegularized(record)) { notifyAction(casaState, 'El historial regularizado no se elimina ni se anula.', 'error'); return; }
     if (!record) return;
     if (casaCreditoAbonos(record).length) { notifyAction(casaState, 'Este crédito conserva historial de abonos y no se puede anular ni eliminar.', 'error'); renderRoute(); return; }
     if (record.fondosControlado && isWorkPeriodClosed((record.fechaPago || record.fecha).slice(0, 7))) { notifyAction(casaState, 'No se pueden modificar fondos de un período cerrado.', 'error'); return; }
@@ -36641,6 +36751,7 @@ Notas importantes:
       });
       const existing = target.casaGastos.find((item) => item.id === remapped.id || getCasaGastoDuplicateKey(item) === getCasaGastoDuplicateKey(remapped));
       if (existing) {
+        if ((existing.regularizacionCreditoCasa || remapped.regularizacionCreditoCasa) && bankConsolidationSignature(existing.regularizacionCreditoCasa || null) !== bankConsolidationSignature(remapped.regularizacionCreditoCasa || null)) throw new Error('Conflicto de regularización histórica Casa. Se conservó la versión existente.');
         if ((existing.creditoCasaVersion === 1 || remapped.creditoCasaVersion === 1) && (existing.id !== remapped.id || bankConsolidationSignature(casaCreditoAbonos(existing)) !== bankConsolidationSignature(casaCreditoAbonos(remapped)))) throw new Error('Conflicto de historial de abonos Casa. No se fusionaron versiones diferentes.');
         skipped += 1;
         return;
@@ -40652,6 +40763,8 @@ ${rowsXml}
       button.addEventListener('click', clearCasaFilters);
     });
 
+    viewRoot.querySelectorAll('[data-casa-regularization-preview]').forEach((form) => form.addEventListener('submit', (event) => { event.preventDefault(); previewCasaCreditRegularization(form); }));
+    viewRoot.querySelectorAll('[data-casa-regularization-apply]').forEach((button) => button.addEventListener('click', applyCasaCreditRegularization));
     viewRoot.querySelectorAll('[data-casa-credit-abono]').forEach(bindCasaCreditAbonoForm);
     viewRoot.querySelectorAll('[data-casa-credit-annul]').forEach((button) => { button.addEventListener('click', () => annulCasaCreditAbono(button.dataset.casaCreditAnnul, button.dataset.abonoId)); });
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'v0_18_212_verificacion_tarjetas_e4';
+const CACHE_VERSION = 'v0_18_213_regularizacion_casa';
 const CACHE_NAME = `KSA_PRACTIKA_CACHE_${CACHE_VERSION}`;
 const APP_SHELL = [
   './',

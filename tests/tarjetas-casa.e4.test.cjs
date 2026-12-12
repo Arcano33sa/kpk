@@ -4,7 +4,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-const names = ['roundMoney','parseMoney','casaCreditoAbonoPrincipal','casaCreditoAbonoIntereses','readCasaCreditPaymentAmounts','bindCasaCreditAbonoForm','isCasaCreditPaymentMethod','isCasaCreditRecord','casaCreditNeedsFundingReview','isCasaCreditForm','normalizeCasaCreditStatus','normalizeCasaGastoRecord','repartoSimpleBankFields','isRepartoSimple','getFondosPartes','isFondosCompartidos','casaCreditoAbonos','casaCreditoSaldo','getCasaCashRecords','isCasaCreditoPendiente','validateCasaCreditLedger','readRepartoSimpleForm'];
+const names = ['isCasaCreditRegularized','validateCasaCreditRegularization','isCasaCreditRegularizationOnlyChange','casaRegularizationOriginalSignature','roundMoney','parseMoney','casaCreditoAbonoPrincipal','casaCreditoAbonoIntereses','readCasaCreditPaymentAmounts','bindCasaCreditAbonoForm','isCasaCreditPaymentMethod','isCasaCreditRecord','casaCreditNeedsFundingReview','isCasaCreditForm','normalizeCasaCreditStatus','normalizeCasaGastoRecord','repartoSimpleBankFields','isRepartoSimple','getFondosPartes','isFondosCompartidos','casaCreditoAbonos','casaCreditoSaldo','getCasaCashRecords','isCasaCreditoPendiente','validateCasaCreditLedger','readRepartoSimpleForm'];
 const context = {
   appData: {cuentasBancos:[{id:'tc',tipoFondos:'Crédito'},{id:'propia',tipoFondos:'Propios'}]},
   cleanText:v=>String(v??'').trim(), normalizeKeyForCompare:v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(),

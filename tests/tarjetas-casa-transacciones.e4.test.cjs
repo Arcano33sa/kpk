@@ -11,13 +11,13 @@ const context=vm.createContext({appData:{},STORAGE_KEY:'synthetic',cleanText:v=>
  canCurrentRole:()=>true,sanitizeFirestoreDocId:v=>v,stripUndefinedForFirestore:clone,FIRESTORE_WORKSPACE_ID_PLACEHOLDER:'test',FIRESTORE_METADATA_SYSTEM_ID:'system',FIRESTORE_IMPORT_BATCH_LIMIT:450,
  getFirestoreTimestampValue:()=> 'stamp',simpleHashText:v=>require('node:crypto').createHash('sha256').update(v).digest('hex'),bankConsolidationSignature:JSON.stringify,
  validatePrestamosFinancieros:()=>[],validateBancoTransition:()=>'',localStorage:{setItem:()=>{}},
- parseMoney:Number,normalizeBankType:v=>v||'',toDateInputValue:v=>v,todayInputValue:()=> '2026-12-09',isCasaCreditPaymentMethod:()=>false,
+ getBankTypeForPaymentMethod:v=>v==='Tarjeta'?'Tarjeta':'',parseMoney:Number,normalizeBankType:v=>v||'',toDateInputValue:v=>v,todayInputValue:()=> '2026-12-09',isCasaCreditPaymentMethod:()=>false,
  normalizeCasaCreditStatus:v=>v,findAutoPagoCompraContado:(id,records)=>records.find(r=>r.compraProveedorId===id&&r.autoGenerado),
  getBankAccountDisplayName:id=>context.appData.cuentasBancos.find(b=>b.id===id)?.nombre||id,
  financieroMoney:(n,c)=>c+' '+n.toFixed(2),parseFinanciamientoPool:()=>null,
  xlsxText:value=>({type:'string',value}),xlsxMoney:value=>({type:'number',value}),xlsxCurrency:value=>({type:'number',value}),xlsxNumber:value=>({type:'number',value}),xlsxDate:value=>({type:'string',value})
 });
-for(const name of ['getCasaCashRecords','isCasaCreditRecord','casaCreditNeedsFundingReview','casaCreditoAbonos','casaCreditoAbonoPrincipal','casaCreditoAbonoIntereses','casaCreditoSaldo','validateCasaCreditLedger','isCasaCreditAbonoOnlyChange','isFondosCompartidos','isRepartoSimple','fondosOperacionKey','bancoCentavos','bancoAbonos','getAbonosFondosOperaciones','getFondosOperaciones','getFondosPartes','getFuenteFinanciera','getFondosAplicacionesSnapshot','fondosReservaKey','getFuenteFinancieraFondos','validateFuenteFinancieraTransition','parseFondosSeleccion','fondosSeleccion','buildFondosCompartidos','validateFondosCompartidos','validateRepartoSimple','buildRepartoSimple','getCuentaPrincipalPropios','validatePropiosPrincipal','buildPropiosPrincipalInicio','principalRecordMovimientos','updatePrincipalMovimientos','getCuentaPrincipalSaldo','buildAbonoBancoFondos','validateAbonoBancoFondos','normalizeFinanciamientoPago','fondosOperationSignature','preparePrincipalCloudLedger','commitPrincipalStandaloneEntries','commitFondosCompartidosEntries','remapFinanciamientoConversion','getFondosAuditParts','fondosExcelCells','validateFundingReplacement','repartoSimpleBankFields']) vm.runInContext(extract(name),context);
+for(const name of ['normalizeCasaGastoRecord','fondosControlFields','isCasaCreditRegularized','validateCasaCreditRegularization','isCasaCreditRegularizationOnlyChange','casaRegularizationOriginalSignature','getCasaCashRecords','isCasaCreditRecord','casaCreditNeedsFundingReview','casaCreditoAbonos','casaCreditoAbonoPrincipal','casaCreditoAbonoIntereses','casaCreditoSaldo','validateCasaCreditLedger','isCasaCreditAbonoOnlyChange','isFondosCompartidos','isRepartoSimple','fondosOperacionKey','bancoCentavos','bancoAbonos','getAbonosFondosOperaciones','getFondosOperaciones','getFondosPartes','getFuenteFinanciera','getFondosAplicacionesSnapshot','fondosReservaKey','getFuenteFinancieraFondos','validateFuenteFinancieraTransition','parseFondosSeleccion','fondosSeleccion','buildFondosCompartidos','validateFondosCompartidos','validateRepartoSimple','buildRepartoSimple','getCuentaPrincipalPropios','validatePropiosPrincipal','buildPropiosPrincipalInicio','principalRecordMovimientos','updatePrincipalMovimientos','getCuentaPrincipalSaldo','buildAbonoBancoFondos','validateAbonoBancoFondos','normalizeFinanciamientoPago','fondosOperationSignature','preparePrincipalCloudLedger','commitPrincipalStandaloneEntries','commitFondosCompartidosEntries','remapFinanciamientoConversion','getFondosAuditParts','fondosExcelCells','validateFundingReplacement','repartoSimpleBankFields']) vm.runInContext(extract(name),context);
 const run=code=>vm.runInContext(code,context);
 function fixture(){return {cuentasBancos:[{id:'main',nombre:'BAC C$ Débito KLM',activo:true},{id:'fin',nombre:'Otra cuenta',activo:true},{id:'card',nombre:'Tarjeta',activo:true}],cobros:[],pagosProveedores:[],comprasProveedores:[],gastos:[],casaGastos:[],prestamosFinancieros:[{id:'loan',activo:true,moneda:'NIO',fechaDesembolso:'2026-12-01',netoRecibido:12000,abonos:[],revisionFinanciamiento:0}],ingresosFinancieros:[],tiposCambioFinancieros:[]};}
 function fakeFirestore(){const docs=new Map();const api={doc:(_, ...args)=>({path:args.join('/'),parent:{id:args.at(-2)}}),runTransaction:async(_,fn)=>{let writing=false;const writes=[];const result=await fn({get:async ref=>{assert.equal(writing,false,'Todas las lecturas preceden escrituras');const r=docs.get(ref.path);return {exists:()=>!!r,data:()=>clone(r)};},set:(ref,payload)=>{writing=true;writes.push([ref.path,clone(payload)]);}});for(const [key,value]of writes)docs.set(key,{...docs.get(key),...value});return result;}};return {docs,api};}
@@ -67,6 +67,27 @@ await test('Anular abono revierte total y conserva desglose en transacción',asy
  context.appData.casaGastos=[canceled];await shared([entry('casaGastos',canceled)]);
  assert.equal(cloud.docs.get(principalPath).propiosPrincipal.movimientos.length,0);
  assert.equal(cloud.docs.get(doc('casaGastos','credit')).abonosCreditoCasa[0].intereses,300);
+});
+function historical(){const r=credit();r.fecha='2026-11-02';cloud.docs.set(doc('casaGastos',r.id),clone(r));return r;}
+function regularized(r){return {...r,fondosControlado:true,regularizacionCreditoCasa:{version:1,id:'synthetic-reg',anterioresA:'2026-12-01',registradoAt:'2026-12-09T12:00:00Z',respaldoKey:'synthetic-backup',motivo:'Autorizado sin fondos',montoOriginal:r.monto,sinMovimientoFondos:true}};}
+await test('Regularización de período antiguo cerrado no escribe cuenta principal ni fuentes',async()=>{
+ init();const previous=historical(),payload=regularized(previous);context.appData.casaGastos=[payload];context.isWorkPeriodClosed=()=>true;
+ const own=clone(cloud.docs.get(principalPath)),loan=clone(cloud.docs.get(doc('prestamosFinancieros','loan')));
+ await shared([entry('casaGastos',payload)]);
+ assert.deepEqual(cloud.docs.get(principalPath),own);assert.deepEqual(cloud.docs.get(doc('prestamosFinancieros','loan')),loan);
+ assert.equal(cloud.docs.get(doc('casaGastos','credit')).monto,previous.monto);assert(cloud.docs.get(doc('casaGastos','credit')).regularizacionCreditoCasa);
+});
+await test('Reintento de regularización no duplica historial ni mueve fondos',async()=>{
+ context.isWorkPeriodClosed=()=>false;init();const payload=regularized(historical());context.appData.casaGastos=[payload];const entries=[entry('casaGastos',payload)];await shared(entries);await shared(entries);
+ assert.equal((cloud.docs.get(principalPath).propiosPrincipal.movimientos||[]).length,0);assert.equal(cloud.docs.get(doc('casaGastos','credit')).regularizacionCreditoCasa.id,'synthetic-reg');
+});
+await test('La regularización exige permiso de administrador',async()=>{
+ init();const payload=regularized(historical());context.appData.casaGastos=[payload];context.canCurrentRole=role=>role!=='editCatalogs';
+ await assert.rejects(shared([entry('casaGastos',payload)]),/Administrador/);assert(!cloud.docs.get(doc('casaGastos','credit')).regularizacionCreditoCasa);context.canCurrentRole=()=>true;
+});
+await test('Cambio remoto del importe aborta regularización sin sobrescribirlo',async()=>{
+ init();const previous=historical(),payload=regularized(previous);context.appData.casaGastos=[payload];cloud.docs.get(doc('casaGastos','credit')).monto=10001;
+ await assert.rejects(shared([entry('casaGastos',payload)]),/modificar el gasto/);assert.equal(cloud.docs.get(doc('casaGastos','credit')).monto,10001);
 });
 console.log(`${count} transacciones ficticias aprobadas. Sin SDK ni red.`);
 })().catch(error=>{console.error(error);process.exitCode=1;});
