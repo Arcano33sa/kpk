@@ -14671,6 +14671,12 @@ body .form-field > :is(input, select, textarea) {
 
 /* Financiero: disponible agrupado por cuenta y moneda. */
 .financial-bank-summary { min-width: 0; }
+.financial-disclosure > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.financial-disclosure > summary::-webkit-details-marker { display: none; }
+.financial-disclosure > summary::before { content: '▶'; flex-shrink: 0; font-size: .8rem; }
+.financial-disclosure[open] > summary::before { content: '▼'; }
+.financial-disclosure > summary h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.financial-disclosure > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 4px; }
 .financial-bank-table { width: 100%; min-width: 660px; border-collapse: collapse; }
 .financial-bank-table th,
 .financial-bank-table td { padding: 10px 12px; text-align: center; border-bottom: 1px solid var(--border); vertical-align: middle; }

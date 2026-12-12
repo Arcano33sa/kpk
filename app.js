@@ -22071,13 +22071,13 @@ Notas importantes:
 
   function renderFinancieroFondosUtilizados(loans = appData.prestamosFinancieros) {
     const rows = buildFinancieroFondosUtilizadosRows(loans);
-    if (!rows.length) return '<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2><p>Sin usos de fondos registrados.</p></article>';
+    if (!rows.length) return '<details class="panel-card financial-bank-summary financial-disclosure"><summary><h2>Fondos utilizados</h2></summary><p>Sin usos de fondos registrados.</p></details>';
     const money = (value, moneda) => value === null ? 'No determinable' : moneda ? financieroMoney(value, moneda) : `${value.toFixed(2)} (moneda no disponible)`;
-    return `<article class="panel-card financial-bank-summary"><h2>Fondos utilizados</h2>
+    return `<details class="panel-card financial-bank-summary financial-disclosure"><summary><h2>Fondos utilizados</h2></summary>
       <p class="compact-note">Cada fila muestra el uso de fondos de Financiero por cuenta y moneda; los más recientes aparecen primero. No incluye la parte cubierta con recursos propios.</p>
       <p class="compact-note">Disponible reconstruido después de cada uso con los registros vigentes; no es un saldo histórico congelado ni el saldo bancario real. Las entradas del día se consideran antes de sus usos. Dentro del mismo día, los usos se ordenan por fecha de registro y, en caso de empate, por identificador. Si los datos están incompletos o no permiten reconstruir el saldo, se indica “No determinable”.</p>
       <p class="financial-loans-mobile-help compact-note">Desliza la tabla horizontalmente para ver todos los importes.</p>
-      <div class="financial-loans-scroll"><table class="financial-bank-table"><caption class="sr-only">Detalle de usos de fondos por fecha, banco y destino</caption><thead><tr><th scope="col">Fecha</th><th scope="col">Banco</th><th scope="col">Destino</th><th scope="col">Referencia</th><th scope="col">Monto Utilizado</th><th scope="col">Disponible</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(bancoFechaValida(row.fecha) ? formatDate(row.fecha) : 'Sin fecha')}</td><td>${escapeHtml(row.cuentaNombre)}</td><td>${escapeHtml(row.destino || 'Destino no disponible')}</td><td>${escapeHtml(row.referencia)}${row.pendiente ? '<br><small>Operación aún no descargada; fondos reservados.</small>' : ''}</td><td class="financial-bank-amount">${escapeHtml(money(row.monto, row.moneda))}</td><td class="financial-bank-amount"><strong>${escapeHtml(money(row.disponible, row.moneda))}</strong></td></tr>`).join('')}</tbody></table></div></article>`;
+      <div class="financial-loans-scroll"><table class="financial-bank-table"><caption class="sr-only">Detalle de usos de fondos por fecha, banco y destino</caption><thead><tr><th scope="col">Fecha</th><th scope="col">Banco</th><th scope="col">Destino</th><th scope="col">Referencia</th><th scope="col">Monto Utilizado</th><th scope="col">Disponible</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(bancoFechaValida(row.fecha) ? formatDate(row.fecha) : 'Sin fecha')}</td><td>${escapeHtml(row.cuentaNombre)}</td><td>${escapeHtml(row.destino || 'Destino no disponible')}</td><td>${escapeHtml(row.referencia)}${row.pendiente ? '<br><small>Operación aún no descargada; fondos reservados.</small>' : ''}</td><td class="financial-bank-amount">${escapeHtml(money(row.monto, row.moneda))}</td><td class="financial-bank-amount"><strong>${escapeHtml(money(row.disponible, row.moneda))}</strong></td></tr>`).join('')}</tbody></table></div></details>`;
   }
 
   function renderFinanciero() {
@@ -22099,7 +22099,7 @@ Notas importantes:
       <p class="notice">El disponible descuenta las aplicaciones a compras, gastos y Casa. Las compras de contado consumen fondos una sola vez, mediante su pago automático. Los abonos al banco conservan por separado capital, intereses y cargos.</p>
       <p class="compact-note muted-text">Se muestran todos los préstamos. La fecha del desembolso se conserva independientemente del período seleccionado.</p>
       <p class="form-message ${financieroState.messageType === 'error' ? 'is-error' : 'is-success'}" role="status" data-financiero-message ${financieroState.message ? '' : 'hidden'}>${escapeHtml(financieroState.message)}</p>
-      ${editable ? `<article class="panel-card"><h2>${editing ? 'Editar préstamo' : 'Registrar préstamo desembolsado'}</h2>
+      ${editable ? `<details class="panel-card financial-disclosure" ${editing ? 'open' : ''}><summary><h2>${editing ? 'Editar préstamo' : 'Registrar préstamo desembolsado'}</h2></summary>
         <form data-financiero-form>
           <input type="hidden" name="id" value="${escapeHtml(value.id || '')}">
           <div class="financial-form-grid">
@@ -22123,7 +22123,7 @@ Notas importantes:
           </section>` : ''}
           <div class="form-actions"><button type="submit" class="card-action">${editing ? 'Guardar cambios' : 'Guardar préstamo'}</button>${editing ? '<button type="button" class="secondary-action" data-financiero-cancel>Cancelar edición</button>' : ''}</div>
         </form>
-      </article>` : renderRolePermissionNotice('registerOperations')}
+      </details>` : renderRolePermissionNotice('registerOperations')}
       <article class="panel-card"><h2>Préstamos registrados</h2>
         <p class="compact-note">Recibido: desembolso neto. Abonado: capital devuelto al banco. Pendiente: capital de la deuda bancaria.</p>
         ${loans.length ? `<p class="financial-loans-mobile-help compact-note">Desliza la tabla horizontalmente para ver todas las columnas y acciones.</p><div class="financial-loans-scroll"><table class="financial-loans-table"><caption class="sr-only">Préstamos registrados y capital pendiente</caption><thead><tr><th scope="col">Banco</th><th scope="col">Préstamo</th><th scope="col">Recibido</th><th scope="col">Abonado</th><th scope="col">Pendiente</th><th scope="col">Acciones</th></tr></thead><tbody>${loans.map((loan, index) => {
