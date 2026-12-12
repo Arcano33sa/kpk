@@ -14656,7 +14656,10 @@ body .form-field > :is(input, select, textarea) {
 .financial-loans-table > tbody > .financial-loan-row > td:first-child { min-width: 130px; }
 .financial-loan-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 0.8rem; }
 .financial-loan-row.is-annulled { opacity: 0.65; }
-.financial-loans-table .financial-loan-amount { white-space: nowrap; text-align: right; }
+.financial-loans-table > thead > tr > th:nth-child(3),
+.financial-loans-table > thead > tr > th:nth-child(4),
+.financial-loans-table > thead > tr > th:nth-child(5) { text-align: center; }
+.financial-loans-table .financial-loan-amount { white-space: nowrap; text-align: center; }
 .financial-loan-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 160px; }
 .financial-loan-actions button { white-space: nowrap; }
 .financial-loan-detail-row[hidden] { display: none !important; }
