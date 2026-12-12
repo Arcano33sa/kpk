@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.215-detalle-error-guardado';
+  const APP_VERSION = '0.18.217-pendiente-casa';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -7488,6 +7488,7 @@ Notas importantes:
         let bdatosRead = { applied: false };
         let ingresosRead = null;
         let tiposCambioRead = null;
+        let casaCloudReadIds = null;
 
         const blockTasks = [
           {
@@ -7589,6 +7590,7 @@ Notas importantes:
             apply: ({ gastos, casa }) => {
               snapshot.gastos = gastos.filter((record) => !isCloudDeletedRecord(record)).map(normalizeGastoRecord);
               snapshot.casaGastos = casa.filter((record) => !isCloudDeletedRecord(record)).map(normalizeCasaGastoRecord);
+              casaCloudReadIds = new Set(snapshot.casaGastos.map((record) => record.id));
             }
           },
           {
@@ -7707,6 +7709,7 @@ Notas importantes:
         }
 
         const normalized = normalizeData(snapshot);
+        if (casaCloudReadIds) markCasaCloudReadSynced(normalized.casaGastos, casaCloudReadIds);
         normalized.bdatos = normalizeBdatosList(snapshot.bdatos || normalized.bdatos);
         normalized.bdatosUpdatedAt = cleanText(snapshot.bdatosUpdatedAt || normalized.bdatosUpdatedAt);
         const pendingNames = report.pendingBlocks.slice();
@@ -8538,11 +8541,18 @@ Notas importantes:
         const operations = [];
         for (const entry of entries) {
           const ref = entry.write.ref, payload = { ...entry.write.payload, fondosControlado: true }, previous = await read(ref);
+          const collection = ref.parent.id;
+          const casaDifferences = collection === 'casaGastos' && previous && !isCloudDeletedRecord(previous)
+            ? casaCloudDifferences(previous, payload) : null;
+          if (entry.write.change.operation === 'eliminar') throw new Error('Las operaciones con fondos se anulan sin borrar.');
+          if (casaDifferences && !casaDifferences.length) {
+            // Ya existe el mismo gasto en nube: confirmar sin reescribirlo ni mover fondos.
+            operations.push({ entry, collection, previous, payload, token: previous.fondosMutationId || '', recovered: true });
+            continue;
+          }
           const signature = fondosOperationSignature(payload), token = `fondos_${simpleHashText(signature)}`;
           const recovered = previous?.fondosMutationId === token && fondosOperationSignature(previous) === signature;
           if (!recovered && (previous?.revisionFinanciamiento || 0) !== (payload.revisionFinanciamiento || 0)) throw new Error('Esta operación cambió en otro equipo. Actualiza y revisa antes de guardar; se conserva la copia local.');
-          if (entry.write.change.operation === 'eliminar') throw new Error('Las operaciones con fondos se anulan sin borrar.');
-          const collection = ref.parent.id;
           if (collection === 'casaGastos' && !recovered) { const error = validateCasaCreditLedger(payload, previous); if (error) throw new Error(error); }
           if (!recovered && previous?.activo === false && payload.activo !== false && ['gastos', 'casaGastos'].includes(collection)) throw new Error('No se puede reactivar una operación anulada.');
           if (payload.activo === false && !canCurrentRole('annulMovements')) throw new Error('Solo Administrador puede anular operaciones con fondos.');
@@ -8554,7 +8564,7 @@ Notas importantes:
             const error = validateBancoWorkPeriods(previous, payload);
             if (error) throw new Error(error);
           }
-          if (!recovered && collection !== 'prestamosFinancieros' && !creditAbonoOnly && !creditRegularizationOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
+          if (!recovered && collection !== 'prestamosFinancieros' && !creditAbonoOnly && !creditRegularizationOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error(`No se pueden modificar fondos de un período cerrado.${casaDifferences?.length ? ` Casa (${payload.id}): diferencias en ${casaDifferences.join(', ')}. Se conserva el pendiente.` : ''}`);
           operations.push({ entry, collection, previous, payload, token, recovered, creditRegularizationOnly });
         }
         const fundingOperations = operations.flatMap((operation) => operation.creditRegularizationOnly ? [] : operation.collection === 'prestamosFinancieros'
@@ -8616,7 +8626,7 @@ Notas importantes:
         const principal = await preparePrincipalCloudLedger(operations.filter((item) => !item.recovered), read, context);
         const committed = [];
         for (const operation of operations) {
-          const revision = operation.recovered ? operation.previous.revisionFinanciamiento : (operation.previous?.revisionFinanciamiento || 0) + 1;
+          const revision = operation.recovered ? (operation.previous.revisionFinanciamiento || 0) : (operation.previous?.revisionFinanciamiento || 0) + 1;
           if (!operation.recovered) transaction.set(operation.entry.write.ref, stripUndefinedForFirestore({ ...operation.payload, fondosControlado: true, revisionFinanciamiento: revision, fondosMutationId: operation.token }), { merge: true });
           committed.push({ collection: operation.collection, id: operation.payload.id, revision, token: operation.token, signature: fondosOperationSignature(operation.payload) });
         }
@@ -20407,6 +20417,26 @@ Notas importantes:
     const value = { ...record };
     ['fondosAplicaciones', 'fondosUtilizados', 'revisionFinanciamiento', 'fondosMutationId', '_fondosPending', '_fondosSyncedSignature', '_fondosLocalOnly', '_cloudSync', '_cloudImport', '_deleted', '_cloudDeleted', 'eliminadoEnNube'].forEach((key) => delete value[key]);
     return bankConsolidationSignature(value);
+  }
+
+  function casaCloudDifferences(previous, next, data = appData) {
+    const comparable = (record) => {
+      const normalized = enrichMovementBankSnapshot(normalizeCasaGastoRecord(record), data);
+      return JSON.parse(fondosOperationSignature({ ...normalized, fondosControlado: true }));
+    };
+    const before = comparable(previous), after = comparable(next);
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter((key) => bankConsolidationSignature(before[key]) !== bankConsolidationSignature(after[key]));
+  }
+
+  function markCasaCloudReadSynced(records, confirmedIds) {
+    // La firma corresponde a la copia final normalizada y enriquecida de esta lectura.
+    // Un bloque fallido no debe confirmar registros conservados desde la copia local.
+    for (const record of records) {
+      if (!confirmedIds.has(record.id) || !record.fondosControlado) continue;
+      record._fondosPending = false;
+      record._fondosSyncedSignature = fondosOperationSignature(record);
+    }
   }
 
   function markFondosPending(data) {
