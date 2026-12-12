@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_NAME = 'KSA PRÁCTIKA';
-  const APP_VERSION = '0.18.213-regularizacion-casa';
+  const APP_VERSION = '0.18.215-detalle-error-guardado';
   const SCHEMA_VERSION = '1.0.0';
   const STORAGE_KEY = 'KSA_PRACTIKA_DATA_v1';
   const DEVICE_IDENTITY_STORAGE_KEY = 'KSA_PRACTIKA_DEVICE_IDENTITY_v1';
@@ -4346,6 +4346,15 @@ Notas importantes:
     try { localStorage.setItem(NOTES_STAGE3_CLOUD_BASELINE_STORAGE_KEY, APP_VERSION); } catch (_) {}
   }
 
+  function sessionSaveErrorMessage(message, detail) {
+    const safeDetail = cleanText(detail)
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[credencial oculta]')
+      .replace(/Bearer\s+[^\s|]+/gi, 'Bearer [credencial oculta]')
+      .replace(/https?:\/\/\S+/g, '[URL omitida]')
+      .slice(0, 520);
+    return safeDetail && safeDetail !== cleanText(message) ? `${message} Detalle: ${safeDetail}` : message;
+  }
+
   async function handleSessionSavePreview(button = null) {
     if (button) button.disabled = true;
     ensureNotasStage3BaselineQueued();
@@ -4410,14 +4419,17 @@ Notas importantes:
       if (!cloudOperationState.lastError && !result?.ok && !cleanupOnlyFailure) {
         cloudOperationState.lastError = resultMessage;
       }
-      cloudOperationState.message = resultMessage;
+      const displayMessage = resultType === 'error' || cleanupPendingAfterOperationalSuccess
+        ? sessionSaveErrorMessage(resultMessage, result?.lastError)
+        : resultMessage;
+      cloudOperationState.message = displayMessage;
       if (result?.ok && !operationalFailure && !unavailable) markNotasStage3BaselineSynced();
 
       renderRoute({ preserveScroll: true });
-      replaceToast(processToastId, resultMessage, resultType);
+      replaceToast(processToastId, displayMessage, resultType);
       return result;
     } catch (error) {
-      const message = SESSION_SAVE_MESSAGES.failure;
+      const message = sessionSaveErrorMessage(SESSION_SAVE_MESSAGES.failure, error?.message);
       clearActionMessage(configState);
       cloudOperationState.lastError = cleanText(error?.message || message);
       cloudOperationState.message = message;
@@ -8538,7 +8550,11 @@ Notas importantes:
           if (creditRegularizationOnly && !canCurrentRole('editCatalogs')) throw new Error('Solo Administrador puede regularizar créditos históricos.');
           const creditAbonoOnly = collection === 'casaGastos' && isCasaCreditAbonoOnlyChange(payload, previous);
           if (creditAbonoOnly && !canCurrentRole('annulMovements') && casaCreditoAbonos(previous).some((item) => item.activo && casaCreditoAbonos(payload).find((next) => next.id === item.id)?.activo === false)) throw new Error('Solo Administrador puede anular abonos Casa.');
-          if (!recovered && !creditAbonoOnly && !creditRegularizationOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
+          if (!recovered && collection === 'prestamosFinancieros') {
+            const error = validateBancoWorkPeriods(previous, payload);
+            if (error) throw new Error(error);
+          }
+          if (!recovered && collection !== 'prestamosFinancieros' && !creditAbonoOnly && !creditRegularizationOnly && (isWorkPeriodClosed((payload.fechaPago || payload.fechaCompra || payload.fecha || '').slice(0, 7)) || (previous && isWorkPeriodClosed((previous.fechaPago || previous.fechaCompra || previous.fecha || '').slice(0, 7))))) throw new Error('No se pueden modificar fondos de un período cerrado.');
           operations.push({ entry, collection, previous, payload, token, recovered, creditRegularizationOnly });
         }
         const fundingOperations = operations.flatMap((operation) => operation.creditRegularizationOnly ? [] : operation.collection === 'prestamosFinancieros'
@@ -21094,6 +21110,26 @@ Notas importantes:
     if (Array.isArray(value)) return `[${value.map(bancoSignature).join(',')}]`;
     if (isPlainObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${bancoSignature(value[key])}`).join(',')}}`;
     return JSON.stringify(value);
+  }
+
+  function validateBancoWorkPeriods(previous, next) {
+    // El libro bancario tiene fechas propias, independientes del desembolso.
+    const desembolsoSignature = (record) => {
+      const value = { ...record };
+      ['calendarios', 'abonos', 'updatedAt', 'fondosControlado'].forEach((key) => delete value[key]);
+      return fondosOperationSignature(value);
+    };
+    if ((!previous || desembolsoSignature(previous) !== desembolsoSignature(next)) &&
+        [previous, next].some((record) => record && isWorkPeriodClosed((record.fechaDesembolso || '').slice(0, 7)))) return 'El período del desembolso está cerrado.';
+    for (const [records, dateKey] of [[bancoAbonos, 'fechaPago'], [bancoCalendarios, 'fechaVigencia']]) {
+      const before = records(previous || {}), after = records(next);
+      for (const id of new Set([...before, ...after].map((record) => record.id))) {
+        const oldRecord = before.find((record) => record.id === id), newRecord = after.find((record) => record.id === id);
+        if (bancoSignature(oldRecord) === bancoSignature(newRecord)) continue;
+        if ([oldRecord, newRecord].some((record) => record && isWorkPeriodClosed((record[dateKey] || '').slice(0, 7)))) return 'No se pueden modificar abonos ni calendarios de un período cerrado.';
+      }
+    }
+    return '';
   }
 
   function validateBancoTransition(previous, next) {
